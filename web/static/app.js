@@ -207,6 +207,17 @@ const AR = {
   // without isolation the run reorders and the unit lands on the wrong side.
   'Indexed: {posts} posts, {variants} variants, {size}.': 'المفهرس: عدد المنشورات \u2066{posts}\u2069، عدد النسخ \u2066{variants}\u2069، الحجم \u2066{size}\u2069.',
   '{count} variants have no recorded size.': 'عدد النسخ بلا حجم مسجّل: \u2066{count}\u2069.',
+  // The totals line. Same agreement-safe shape as the row above it, and the
+  // same isolates: {size} arrives as Latin letters and a unit inside a
+  // right-to-left line, so without them the run reorders.
+  'Total: {posts} indexed posts, {variants} variants, {size} of known size.': 'المجموع: عدد المنشورات المفهرسة \u2066{posts}\u2069، عدد النسخ \u2066{variants}\u2069، الحجم المعروف \u2066{size}\u2069.',
+  '{never} of {channels} without a finished scan.': 'لم يكتمل الفحص في \u2066{never}\u2069 من أصل \u2066{channels}\u2069.',
+  'Every channel has been scanned.': 'فُحصت كل القنوات.',
+  'This total covers the rows shown; {dropped} could not be read.': 'هذا المجموع يغطي الصفوف المعروضة؛ تعذّرت قراءة \u2066{dropped}\u2069.',
+  // The byte is the one size unit spelled out rather than drawn as a symbol,
+  // and Arabic counts bytes with one word for every number.
+  'byte': 'بايت',
+  'bytes': 'بايت',
   'Telegram invite': 'دعوة تيليجرام', 'Telegram group': 'مجموعة تيليجرام',
   'Public channel': 'قناة عامة',
   'You are previewing this channel. Join to post and to keep it in your chats.': 'أنت تعاين هذه القناة. انضم للنشر وللاحتفاظ بها في محادثاتك.',
@@ -463,6 +474,8 @@ const AR = {
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Venue': 'مكان', 'Dice': 'نرد',
   'Dice roll': 'رمي النرد', 'Dart throw': 'رمي السهام', 'Basketball shot': 'تسديدة كرة السلة',
   'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
+  'Cancel download': 'إلغاء التنزيل', 'Open file': 'فتح الملف', 'Download': 'تنزيل',
+  'Save As…': 'حفظ باسم…', 'Show in folder': 'إظهار في المجلد', 'Copy filename': 'نسخ اسم الملف', 'More reactions': 'المزيد من التفاعلات',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
   'Search emoji': 'ابحث عن رمز', 'Emoji categories': 'فئات الرموز',
@@ -1626,18 +1639,38 @@ function avatarStyle(key) {
 }
 
 const messageDates = {};
+let localClockRules;
+function messageDate(ts) {
+  if (!localClockRules) return new Date(ts * 1000);
+  let lo = 0, hi = localClockRules.length;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (localClockRules[mid][0] <= ts) lo = mid;
+    else hi = mid;
+  }
+  // UTC formatters render these Windows wall-clock fields exactly once.
+  return new Date((ts + localClockRules[lo][1]) * 1000);
+}
+function messageFormat(options) {
+  if (localClockRules) options.timeZone = 'UTC';
+  return new Intl.DateTimeFormat(dateLocale(), options);
+}
+function calendarDay(d) {
+  return localClockRules ? Math.floor(d.getTime() / 86400000)
+    : Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;
+}
 
 function timeOf(ts) {
   if (!ts) return '';
-  const date = new Date(ts * 1000);
+  const date = messageDate(ts);
   if (!Number.isFinite(date.getTime())) return '';
   // Seconds on every message is a local reading choice. The chat row and the
   // bubble both ask here, so the two cannot disagree about the format.
   if (document.documentElement.hasAttribute('data-message-seconds')) {
-    messageDates.clockSeconds ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    messageDates.clockSeconds ??= messageFormat({ hour: '2-digit', minute: '2-digit', second: '2-digit' });
     return messageDates.clockSeconds.format(date);
   }
-  messageDates.clock ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit' });
+  messageDates.clock ??= messageFormat({ hour: '2-digit', minute: '2-digit' });
   return messageDates.clock.format(date);
 }
 
@@ -1646,33 +1679,32 @@ function timeOf(ts) {
    clock is only used for today and the label carries the distance from there. */
 function rowTime(ts, formats = {}) {
   if (!ts) return '';
-  const d = new Date(ts * 1000);
-  const today = new Date();
-  if (d.toDateString() === today.toDateString()) {
-    formats.clock ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit' });
+  const d = messageDate(ts);
+  const today = messageDate(Date.now() / 1000);
+  if (calendarDay(d) === calendarDay(today)) {
+    formats.clock ??= messageFormat({ hour: '2-digit', minute: '2-digit' });
     return formats.clock.format(d);
   }
-  const days = Math.floor((today.setHours(0, 0, 0, 0) - d.setHours(0, 0, 0, 0)) / 86400000);
+  const days = calendarDay(today) - calendarDay(d);
   if (days >= 2 && days <= 6) {
-    formats.weekday ??= new Intl.DateTimeFormat(dateLocale(), { weekday: 'long' });
+    formats.weekday ??= messageFormat({ weekday: 'long' });
     return formats.weekday.format(d);
   }
   return dayOf(ts, formats);
 }
 
 function dayOf(ts, formats = messageDates) {
-  const d = new Date(ts * 1000);
-  const today = new Date();
-  const y = new Date();
-  y.setDate(today.getDate() - 1);
-  const same = (a, b) => a.toDateString() === b.toDateString();
-  if (same(d, today)) return t('Today');
-  if (same(d, y)) return t('Yesterday');
-  const year = d.getFullYear() === today.getFullYear() ? undefined : 'numeric';
+  const d = messageDate(ts);
+  const today = messageDate(Date.now() / 1000);
+  const days = calendarDay(today) - calendarDay(d);
+  if (days === 0) return t('Today');
+  if (days === 1) return t('Yesterday');
+  const field = localClockRules ? 'getUTCFullYear' : 'getFullYear';
+  const year = d[field]() === today[field]() ? undefined : 'numeric';
   const options = { day: 'numeric', month: 'short', year };
   if (!formats || !Number.isFinite(d.getTime())) return d.toLocaleDateString(dateLocale(), options);
   const key = year ? 'longDate' : 'shortDate';
-  formats[key] ??= new Intl.DateTimeFormat(dateLocale(), options);
+  formats[key] ??= messageFormat(options);
   return formats[key].format(d);
 }
 
@@ -6043,7 +6075,7 @@ function bindChatRowMenu() {
 }
 
 let messageMenuTarget = null;
-const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
+const messageMenuLabels = { save_file:'Save As…', folder:'Show in folder', filename:'Copy filename', reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
   forward: 'Forward', save_media: 'Save image', details: 'Message details',
@@ -6103,6 +6135,11 @@ function messageMenuActions(row, message) {
     // A shot turns the conversation into a picture that leaves the app, so it
     // sits behind the same answer as copying: offered unless the core has said
     // this message is protected, and asked again when the picture is drawn.
+    if (message.media_kind === 'file' && !message.ttl && !message.deleted) {
+      actions.push('save_file');
+      if (documents.get(documentKey(message))?.state === 'done') actions.push('folder');
+      if (mediaInfoOf(message).name) actions.push('filename');
+    }
     actions.push('shot');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
     if (typeof message.text === 'string' && message.text.trim()) actions.push('copy_text');
@@ -6703,10 +6740,10 @@ function messageDetailLines(message) {
   // Detail timestamps carry seconds in the reader's local timezone, independent
   // of the compact clock preference used for conversation rows. Malformed
   // dates are omitted; one invalid field must not hide the remaining facts.
-  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'medium' });
+  const format = messageFormat({ dateStyle: 'medium', timeStyle: 'medium' });
   const stamp = ts => {
     if (!Number.isSafeInteger(ts) || ts <= 0) return '';
-    const date = new Date(ts * 1000);
+    const date = messageDate(ts);
     return Number.isFinite(date.getTime()) ? format.format(date) : '';
   };
   const count = n => Number(n).toLocaleString(dateLocale());
@@ -6788,6 +6825,24 @@ function bindMenuPreferences() {
   });
 }
 
+function messageIcon(action) {
+  const paths = {
+    save_file:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+    folder:'M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10H3z',
+    details:'M12 11v6m0-10v.3M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0',
+    shot:'M3 8h4l2-3h6l2 3h4v12H3zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+    translate:'M3 6h12M9 3v3m3 0c-1 6-5 9-9 11M6 9l5 6m1 6 5-12 5 12m-8-4h6',
+    hide:'M3 3l18 18M4 8l-2 4q8 11 15 6M8 6q8-4 14 6l-2 3',
+    unhide:'M2 12Q12-2 22 12Q12 26 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+    copy_link:'M10 14l4-4m-4-2 3-3a4 4 0 0 1 6 6l-3 3m-2 2-3 3a4 4 0 0 1-6-6l3-3',
+    more:'M6 9l6 6 6-6',
+  };
+  const key = {download:'save_file',save_media:'save_file',filename:'copy',copy_text:'copy',copy_image:'copy',
+    delete_me:'delete',delete_here:'delete'}[action] || action;
+  const body = paths[key] ? `<path d="${paths[key]}"/>` : msgActionIcons[key] || chatMenuIcons[key] || msgActionIcons.copy;
+  return `<svg viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+}
+
 function showMessageMenu(row, point, trigger = null, keyboard = false, extended = keyboard) {
   const message = messageMenuMessage(row);
   if (!message) return false;
@@ -6808,7 +6863,10 @@ function showMessageMenu(row, point, trigger = null, keyboard = false, extended 
     };
   }
   const actions = messageMenuActions(row, message).filter(action => menuActionVisible(action, extended));
-  menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
+  const quick = actions.includes('react') ? `<div class="quick-reactions" role="group" aria-label="${esc(t('Add a reaction'))}">
+    ${QUICK_REACTIONS.slice(0,6).map(e => `<button type="button" tabindex="-1" data-quick="${e}">${e}</button>`).join('')}
+    <button type="button" tabindex="-1" data-quick="" aria-label="${esc(t('More reactions'))}">${messageIcon('more')}</button></div>` : '';
+  menu.innerHTML = quick + actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}" class="${a.startsWith('delete')?'danger':''}">${messageIcon(a)}${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
   if (menuActionVisible('download', extended)) addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
@@ -6818,7 +6876,7 @@ function showMessageMenu(row, point, trigger = null, keyboard = false, extended 
     // A key or assistive technology may have focused a different action
     // before this frame. Keep that choice when Enter arrives.
     if (messageMenuTarget === target && !menu.contains(document.activeElement)) {
-      menu.firstElementChild?.focus({ preventScroll: true });
+      menu.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
     }
   });
   return true;
@@ -6832,7 +6890,7 @@ function positionMessageMenu(menu, row, point, trigger) {
   const inset = popupTopInset();
   // A long menu centered on a media row can cover its own trigger after
   // scrolling. Fit the list on the larger side and scroll inside the menu.
-  menu.style.maxBlockSize = '';
+  menu.style.maxBlockSize = Math.max(0,innerHeight - inset - 8) + 'px';
   const above = bounds.top - inset;
   const below = window.innerHeight - 8 - bounds.bottom;
   if (trigger && !point && Math.max(above, below) >= 80) {
@@ -6957,6 +7015,9 @@ function bindMessageMenu() {
   const history = $('#messages');
   const menu = $('#message-menu');
   bindMessageActionPlacement(history);
+  history.addEventListener('dragstart', e => { if (e.target instanceof Element && e.target.closest('img, a, button')) e.preventDefault(); });
+  window.addEventListener('contextmenu', e => { if (e.isTrusted && e.target instanceof Element && e.target.closest('#chat-pane, #message-menu')) e.preventDefault(); });
+  window.addEventListener('resize', () => { if (messageMenuTarget) closeMessageMenu(true); });
   const visibleTarget = () => {
     const bounds = history.getBoundingClientRect();
     return [...history.querySelectorAll('.msg')].reverse().find(row => {
@@ -6967,8 +7028,10 @@ function bindMessageMenu() {
   history.addEventListener('contextmenu', event => {
     if (!event.isTrusted || window.getSelection()?.isCollapsed === false) return;
     const target = event.target;
-    if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]')) return;
-    const row = target.closest('.bubble')?.closest('.msg');
+    if (event.button !== 2 && target.closest('.play, audio, video')) return;
+    // Selected text, links and media viewers already have dedicated Uno actions.
+    if (event.defaultPrevented || target.closest('a[href], video, .play.video, input, textarea, select, [contenteditable], img[data-media]')) return;
+    const row = target.closest('.msg');
     if (showMessageMenu(row, { x: event.clientX, y: event.clientY }, null, false, event.ctrlKey || event.metaKey)) event.preventDefault();
   });
   history.addEventListener('keydown', event => {
@@ -7034,13 +7097,21 @@ function bindMessageMenu() {
   });
   menu.addEventListener('click', event => {
     if (!event.isTrusted) return;
-    const button = event.target.closest('[data-message-menu-action]');
+    const button = event.target.closest('[data-message-menu-action], [data-quick]');
     const target = messageMenuTarget;
     const message = target && messageMenuMessage(target.row);
-    const action = button?.dataset.messageMenuAction;
+    const quick = button?.dataset.quick;
+    const action = quick !== undefined ? 'react' : button?.dataset.messageMenuAction;
     closeMessageMenu(true);
     if (!message || message !== target.message || !messageMenuCurrent(target) ||
         messageMenuMessage(target.row) !== message || !messageMenuActions(target.row, message).includes(action)) return;
+    if (quick) {
+      const chosen = (reactionList(message.reactions) || []).some(r => r.emoji === quick && r.chosen);
+      void toggleReaction(message.msg_id, quick, chosen);
+      return;
+    }
+    if (action === 'save_file' || action === 'folder') void documentAction(message, action === 'folder' ? 'folder' : 'save');
+    if (action === 'filename') void exportWithPermission(message, action, target.row);
     if (action === 'edit' && message.text === target.text && message.edit_ts === target.editTS) {
       startEdit(message.msg_id, message);
     }
@@ -7076,6 +7147,15 @@ function bindMessageMenu() {
     if (event.key === 'Escape' || event.key === 'Tab') {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
       closeMessageMenu(true);
+      return;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      const choices = [...menu.querySelectorAll('[data-quick]')];
+      if (!choices.length) return;
+      event.preventDefault();
+      const delta = (event.key === 'ArrowRight') !== (document.documentElement.dir === 'rtl') ? 1 : -1;
+      const pos = choices.indexOf(document.activeElement);
+      choices[pos === -1 ? 0 : (pos + delta + choices.length) % choices.length].focus({preventScroll:true});
       return;
     }
     const buttons = [...menu.querySelectorAll('[role="menuitem"]')];
@@ -7165,7 +7245,7 @@ function addVideoMessageMenuItem(menu, row, message, target) {
   button.setAttribute('role', 'menuitem');
   button.tabIndex = -1;
   button.dataset.messageMenuAction = 'download';
-  button.textContent = t('Download video') + '…';
+  button.innerHTML = messageIcon('download') + esc(t('Download video')) + '…';
   menu.insertBefore(button, menu.lastElementChild);
   button.addEventListener('click', event => {
     event.stopPropagation();
@@ -12684,6 +12764,86 @@ async function saveVideo(button) {
   }
 }
 
+// Jobs survive row recycling. Scope the cache to the signed-in profile.
+const documents = new Map();
+let documentScope;
+function documentKey(m) {
+  return JSON.stringify([chatMenuScope(), m.peer_key, m.msg_id, String(mediaInfoOf(m).doc_id)]);
+}
+function documentBusy(job) {
+  return ['queued', 'running'].includes(job?.state);
+}
+function documentFace(job) {
+  const busy = documentBusy(job);
+  const pct = Math.min(100, Math.round((job?.done || job?.offset || 0) * 100 / (job?.size || 1)));
+  const label = busy ? t('Cancel download') + ' · ' + pct + '%' :
+    t(job?.state === 'done' ? 'Open file' : job?.state === 'failed' ? 'Retry' : 'Download');
+  const path = busy ? 'M9 9l6 6m0-6-6 6' : job?.state === 'done' ? 'M14 3v5h5M6 3h8l5 5v13H6z' :
+    job?.state === 'failed' ? 'M4 5v6h6M4 11a8 8 0 1 1 2 7' : 'M12 4v15m-6-6 6 6 6-6';
+  const ring = busy ? `<circle cx="12" cy="12" r="10" pathLength="100" stroke-dasharray="${Math.max(3,pct)} 100" transform="rotate(-90 12 12)"/>` : '';
+  return {label, icon:`<svg viewBox="0 0 24 24">${ring}<path d="${path}"/></svg>`, status:busy ? pct+'%' : job?.state === 'failed' ? t('Retry') : ''};
+}
+function paintDocument(m, job) {
+  const key = documentKey(m);
+  documents.set(key, job);
+  if (state.active !== m.peer_key || !state.messages.some(item =>
+      item.msg_id === m.msg_id && item.media_kind === 'file' && documentKey(item) === key)) return;
+  const el = $(`#messages .msg[data-id="${m.msg_id}"] [data-document]`);
+  if (!el) return;
+  const face = documentFace(job);
+  el.title = face.label;
+  el.setAttribute('aria-label', face.label + ' · ' + $('.file-name', el).textContent);
+  $('.file-ico', el).innerHTML = face.icon;
+  $('.transfer', el).textContent = face.status;
+}
+async function syncDocuments() {
+  const scope = chatMenuScope();
+  if (!scope || scope === documentScope) return;
+  documentScope = scope;
+  documents.clear();
+  try {
+    const data = await api('/api/downloads');
+    if (scope !== chatMenuScope()) return;
+    for (const job of data.downloads || []) {
+      if (job.variant !== 'chat-document') continue;
+      const m = {peer_key:job.peer_key,msg_id:job.msg_id,media_json:JSON.stringify({doc_id:job.file_id})};
+      if (!documents.has(documentKey(m))) paintDocument(m, job);
+    }
+  } catch { documentScope = null; }
+}
+function documentProgress(event) {
+  for (const [key,job] of documents) {
+    if (!job || job.id !== event.id) continue;
+    const [scope,peer,id,doc_id] = JSON.parse(key);
+    if (scope !== chatMenuScope()) return;
+    const m = {peer_key:peer,msg_id:id,media_json:JSON.stringify({doc_id})};
+    paintDocument(m, {...job,...event,saveAfter:event.state === 'done' ? false : job.saveAfter});
+    if (event.state === 'done' && job.saveAfter) void documentAction(m, 'save');
+    return;
+  }
+}
+async function documentAction(m, action) {
+  const key = documentKey(m);
+  const job = documents.get(key);
+  if (job?.waiting || accountView.changing || state.selectMode || m.noforwards === 'protected') return;
+  if (action === 'save' && documentBusy(job)) { job.saveAfter = true; return; }
+  const cancel = documentBusy(job);
+  const op = job?.state === 'done' ? action || 'open' : 'download';
+  const saveAfter = !cancel && op === 'download' && action === 'save';
+  const body = cancel ? {id:job.id, action:'pause'} : {peer:m.peer_key, msg_id:m.msg_id, action:op, job:job?.id};
+  documents.set(key, {...job,waiting:true});
+  try {
+    const {download} = await api(cancel ? '/api/downloads/action' : '/api/document', {method:'POST',body:JSON.stringify(body)});
+    if (key !== documentKey(m)) return;
+    paintDocument(m, {...download,saveAfter:saveAfter && download.state !== 'done'});
+    if (saveAfter && download.state === 'done') void documentAction(m,'save');
+  } catch (err) {
+    if (key !== documentKey(m)) return;
+    paintDocument(m, err.status === 409 || op === 'download' ? {state:'failed'} : job);
+    toast(err.message, true);
+  }
+}
+
 function bubbleTime(m) {
   return `<span class="meta">${tickFor(m)}</span>`;
 }
@@ -13196,6 +13356,8 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
     const isDocument = m.media_kind === 'file';
     if (isDocument) {
       cls.push(' has-document');
+      if (!hasCaption && !keyboard && !m.reply_to && !m.forwarded && !m.deleted &&
+          !m.hidden && !reactionList(m.reactions)?.length) cls.push(' compact-document');
       rowCls.push(' has-document');
     }
     const extension = isDocument && name.match(/\.([a-z0-9]{1,6})$/i)?.[1].toUpperCase();
@@ -13210,7 +13372,11 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
     const sub = isDocument
       ? `<bdi dir="ltr">${facts.map(([value, dir]) => `<bdi dir="${dir}">${esc(value)}</bdi>`).join(' · ')}</bdi>`
       : esc(facts.map(([value]) => value).join(' · '));
-    html += `<div class="file"${isDocument ? ' data-document' : ''}><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
+    const face = isDocument && !m.deleted && !m.ttl && m.noforwards !== 'protected' && documentFace(documents.get(documentKey(m)));
+    if (face) {
+      html += `<button type="button" class="file" data-document title="${esc(face.label)}" aria-label="${esc(face.label)} · ${esc(name)}"><span class="file-ico" aria-hidden="true">${face.icon}</span>
+        <span class="file-details"><span class="file-name" dir="auto">${esc(name)}</span><span class="file-sub">${sub} <span class="transfer">${face.status}</span></span></span></button>`;
+    } else html += `<div class="file"${isDocument ? ' data-document' : ''}><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
   if (hasCaption) {
@@ -14865,6 +15031,7 @@ function stepCtx(ctx, m) {
     ctx.lastDay = day;
     ctx.lastSender = '';
   }
+  ctx.lastDocument = m.media_kind === 'file';
   ctx.lastSender = m.media_kind === 'service' ? '' : m.sender_key;
   ctx.lastTs = m.ts;
 }
@@ -15123,7 +15290,7 @@ const msgActionIcons = {
   forward: '<path d="m14.6 6.6 5.2 5.4-5.2 5.4"/><path d="M19.8 12h-9.6A6.2 6.2 0 0 1 4 5.8V5"/>',
   copy: '<rect x="8.6" y="8.6" width="11.4" height="11.4" rx="2.8"/><path d="M15.6 8.6V6.8A2.8 2.8 0 0 0 12.8 4H6.8A2.8 2.8 0 0 0 4 6.8v6a2.8 2.8 0 0 0 2.8 2.8h1.8"/>',
   more: '<circle cx="6.2" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="17.8" cy="12" r="1.45" fill="currentColor" stroke="none"/>',
-  menu: '<circle cx="6.2" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="17.8" cy="12" r="1.45" fill="currentColor" stroke="none"/>',
+  menu: '<path d="M6 9l6 6 6-6"/>',
   select: '<rect x="4" y="4" width="16" height="16" rx="4.2"/><path d="m8.4 12.2 2.6 2.6 4.6-5.2"/>',
   edit: '<path d="M5 19h3.3l9.2-9.2a2.4 2.4 0 0 0-3.3-3.3L5 15.7z"/><path d="m13.3 7.4 3.3 3.3"/>',
   delete: '<path d="M4.6 7h14.8"/><path d="M9.6 7V5.4A1.4 1.4 0 0 1 11 4h2a1.4 1.4 0 0 1 1.4 1.4V7"/><path d="m6.4 7 .9 11.1A1.9 1.9 0 0 0 9.2 20h5.6a1.9 1.9 0 0 0 1.9-1.9L17.6 7"/><path d="M10.4 11v5M13.6 11v5"/>',
@@ -15144,7 +15311,7 @@ function messageMarkup(m, ctx, index) {
   }
   const day = dayOf(m.ts);
   if (day !== ctx.lastDay) {
-    html += `<div class="divider"><span>${esc(day)}</span></div>`;
+    html += `<div class="divider date-pill"><span>${esc(day)}</span></div>`;
     ctx.lastDay = day;
     ctx.lastSender = '';
   }
@@ -15155,7 +15322,10 @@ function messageMarkup(m, ctx, index) {
     ctx.lastTs = m.ts;
     return html;
   }
-  const grouped = m.sender_key === ctx.lastSender && (m.ts - ctx.lastTs) < 300;
+  // A batch of documents can take longer than a text exchange to upload.
+  const interval = ctx.lastDocument && m.media_kind === 'file' ? 900 : 300;
+  const grouped = m.sender_key && m.sender_key === ctx.lastSender &&
+    m.ts >= ctx.lastTs && m.ts - ctx.lastTs < interval;
   const video = m.media_kind === 'video' || m.media_kind === 'round';
   // A link preview is part of a text message, not a media message: it keeps the
   // bubble, the actions and the keyboard the message arrived with.
@@ -15189,8 +15359,9 @@ function messageMarkup(m, ctx, index) {
           ${msgActionButton('menu', 'Message actions', ' aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"')}
         </div>`}
       </div>
-      ${media ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${msgActionIcons.more}</svg></button>` : ''}
+      ${media ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></button>` : ''}
     </div>`;
+    ctx.lastDocument = m.media_kind === 'file';
     ctx.lastSender = m.sender_key;
     ctx.lastTs = m.ts;
   }
@@ -15400,6 +15571,7 @@ function renderMessages(forceFrom) {
     clearMessagesPaintWait();
   }
   const box = $('#messages');
+  if (documentScope !== chatMenuScope() && state.messages.some(m => m.media_kind === 'file')) void syncDocuments();
   const focusedInline = captureInlineFocus(box);
   const focusedRow = captureRowFocus(box);
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
@@ -15509,7 +15681,10 @@ function appendDOM(msgs) {
   let html = '';
   for (const m of msgs) html += messageMarkup(m, ctx);
   state.msgCtx = ctx;
-  box.appendChild(nodesFromHTML(html));
+  if (msgs.some(m => m.media_kind === 'file')) void syncDocuments();
+  const added = nodesFromHTML(html);
+  if (atBottom && msgs.length === 1) added.querySelector('.msg')?.classList.add('arriving');
+  box.appendChild(added);
   // An append changes what the list holds, so the state the list-level rules
   // read has to be re-derived here too: a message arriving while the bot intro
   // or the empty state is up otherwise leaves the old marker set, and the
@@ -22129,6 +22304,7 @@ function handleEvent(name, payload) {
       refreshDialogs(false);
       break;
     case 'download':
+      documentProgress(payload);
       applyDownloadEvent(payload);
       break;
     case 'media_progress':
@@ -23768,6 +23944,14 @@ function vaultIndexSize(n) {
   const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'];
   let i = 0;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  // Bytes are the one unit with no short symbol to fall back on, and Intl does
+  // not inflect it: it prints "0 byte" and "512 byte", which reads as a mistake
+  // on the row whose whole point is that a channel holds nothing. Every larger
+  // unit is a symbol (kB, MB, GB) that no count changes, so Intl's own short
+  // form stays right for those and only the count is asked of it.
+  if (i === 0) {
+    return new Intl.NumberFormat(dateLocale()).format(n) + ' ' + (n === 1 ? t('byte') : t('bytes'));
+  }
   return new Intl.NumberFormat(dateLocale(), {
     style: 'unit', unit: units[i], maximumFractionDigits: n < 10 && i > 0 ? 1 : 0,
   }).format(n);
@@ -23853,7 +24037,7 @@ function closeVault() {
 // open and every close, so a reply or a click that was prepared for one owner
 // cannot land on another. `pending` only tells two requests apart inside one
 // generation, which is a different question.
-const vaultChannelsState = { open: false, data: null, pending: null, failed: false, owner: '', epoch: 0 };
+const vaultChannelsState = { open: false, data: null, dropped: 0, pending: null, failed: false, owner: '', epoch: 0 };
 
 function vaultChannelsCurrent(owner, epoch) {
   const box = $('#vault-channels');
@@ -23909,12 +24093,16 @@ function vaultChannelRows(data) {
   });
   const readable = rows.filter(Boolean);
   if (readable.length !== rows.length) {
-    // Not shown to him, but not silent either: a dropped row is a page and core
-    // that disagree about the shape, and the log is where that is found.
+    // Not silent, and no longer invisible: a dropped row is a page and core that
+    // disagree about the shape, so the log records it and the totals line says
+    // that it covers the rows on screen rather than the whole account.
     console.warn('vault channels: dropped unreadable rows', rows.length - readable.length);
   }
   if (data.channels.length && !readable.length) throw new Error();
-  return readable;
+  // The count of rows that could not be read travels with the rows, because the
+  // totals line has to say what it covers: a total drawn beside three rows and
+  // computed over four is the one thing this screen must never do.
+  return { rows: readable, dropped: rows.length - readable.length };
 }
 
 function vaultChannelDate(seconds) {
@@ -23946,6 +24134,47 @@ function vaultChannelScanLine(channel) {
     : t('No scan has finished for this channel yet.');
 }
 
+// The whole list in one line: what the script this screen comes from reported,
+// in the only shape a desktop screen can take. It is arithmetic over the rows
+// already drawn, so it cannot disagree with them, and it totals what those rows
+// total - indexed posts, variants and known size - rather than claiming to know
+// what a channel holds on Telegram.
+function vaultChannelsTotal(channels, dropped = 0) {
+  const number = new Intl.NumberFormat(dateLocale());
+  let posts = 0, variants = 0, bytes = 0, unfinished = 0;
+  for (const channel of channels) {
+    posts += channel.indexed_posts;
+    variants += channel.indexed_variants;
+    bytes += channel.known_bytes;
+    if (!channel.scan_completed) unfinished += 1;
+  }
+  const line = t('Total: {posts} indexed posts, {variants} variants, {size} of known size.')
+    .replace('{posts}', number.format(posts))
+    .replace('{variants}', number.format(variants))
+    .replace('{size}', vaultIndexSize(bytes));
+  // The count is scans that never finished, not channels that were never
+  // scanned: a channel whose scan started and stopped is a different state from
+  // one nobody ever scanned, and calling both "never scanned" would tell a
+  // reader something untrue about a channel they can see mid-scan in the rows
+  // below. The label says exactly what the predicate counts.
+  // A partial list cannot say every channel has been scanned, because it has
+  // not looked at every channel. The coverage sentence takes that place and
+  // says which rows the total was computed over.
+  // The sentence names one count, not two: "the rows shown" is the list the
+  // reader is looking at and needs no number, and a plural with a number in it
+  // is how "1 channels" gets written.
+  const coverage = dropped > 0
+    ? ' ' + t('This total covers the rows shown; {dropped} could not be read.')
+      .replace('{dropped}', number.format(dropped))
+    : '';
+  if (!unfinished) {
+    return line + (dropped > 0 ? coverage : ' ' + t('Every channel has been scanned.'));
+  }
+  return line + ' ' + t('{never} of {channels} without a finished scan.')
+    .replace('{never}', number.format(unfinished))
+    .replace('{channels}', number.format(channels.length)) + coverage;
+}
+
 function renderVaultChannels() {
   const box = $('#vault-channels');
   if (!box || box.hidden) return;
@@ -23971,7 +24200,17 @@ function paintVaultChannels(box) {
   const state = vaultChannelsState;
   const body = $('#vault-channels-body');
   $('#vault-channels-title').textContent = t('All channels');
+  // The total belongs to a list that was read. A failed read has none, and an
+  // empty list has nothing to total, so both take the line away rather than
+  // leaving a zero behind that would read as a fact about the account.
+  const showTotal = (text) => {
+    const node = $('#vault-channels-total');
+    if (!node) return;
+    node.hidden = !text;
+    node.textContent = text || '';
+  };
   if (state.failed) {
+    showTotal('');
     // Two situations, two sentences, and neither of them is Uno failing at
     // something the reader asked for. Being offline is a state, and a list that
     // cannot be read right now is a state too: the sentence says what is true
@@ -23990,15 +24229,18 @@ function paintVaultChannels(box) {
     return;
   }
   if (!state.data) {
+    showTotal('');
     $('#vault-channels-sub').textContent = t('Reading the channel list…');
     body.innerHTML = '';
     return;
   }
   $('#vault-channels-sub').textContent = t('Every channel in your chat list, plus channels the Vault has already indexed.');
   if (!state.data.length) {
+    showTotal('');
     body.innerHTML = `<p class="vault-empty">${esc(t('No channels are in your chat list or the Vault index yet.'))}</p>`;
     return;
   }
+  showTotal(vaultChannelsTotal(state.data, state.dropped || 0));
   const rows = state.data.map((channel) => `<button type="button" class="vault-channel" data-peer="${esc(channel.peer_key)}">
       <span class="vault-channel-title"><bdi>${esc(channel.title || channel.username || channel.peer_key)}</bdi></span>
       <span class="vault-channel-counts">${esc(vaultChannelCounts(channel))}</span>
@@ -24027,11 +24269,14 @@ async function requestVaultChannels() {
   vaultChannelsState.pending = receipt;
   vaultChannelsState.failed = false;
   vaultChannelsState.data = null;
+  vaultChannelsState.dropped = 0;
   renderVaultChannels();
   try {
     const data = await api('/api/vault/channels');
     if (vaultChannelsState.pending !== receipt || !vaultChannelsCurrent(owner, epoch)) return;
-    vaultChannelsState.data = vaultChannelRows(data);
+    const read = vaultChannelRows(data);
+    vaultChannelsState.data = read.rows;
+    vaultChannelsState.dropped = read.dropped;
   } catch (_) {
     if (vaultChannelsState.pending === receipt && vaultChannelsCurrent(owner, epoch)) vaultChannelsState.failed = true;
   } finally {
@@ -24064,6 +24309,12 @@ function closeVaultChannels() {
     if (body) body.innerHTML = '';
     const sub = $('#vault-channels-sub');
     if (sub) sub.textContent = '';
+    // The total is the same account data as the rows, so it leaves with them.
+    const total = $('#vault-channels-total');
+    if (total) {
+      total.textContent = '';
+      total.hidden = true;
+    }
   }
   vaultChannelsState.open = false;
   vaultChannelsState.pending = null;
@@ -25907,6 +26158,12 @@ async function exportWithPermission(message, action, row) {
       : protectionUnchecked(action), true);
     return;
   }
+  if (action === 'filename') {
+    if (now.media_json !== message.media_json) return;
+    try { await navigator.clipboard.writeText(mediaInfoOf(now).name); toast(t('Copied')); }
+    catch { toast(t('Could not copy'), true); }
+    return;
+  }
   const src = $('.shot img[data-media]', row)?.currentSrc || $('.shot img[data-media]', row)?.src || '';
   if (action === 'copy_text') {
     // The address lives in the entity, not the text, so the payload is built
@@ -27468,6 +27725,12 @@ function bindApp() {
     ev.stopPropagation();
     void saveVideo(button);
   });
+  $('#messages').addEventListener('click', event => {
+    if (!event.isTrusted || state.selectMode || !event.target.closest('button[data-document]')) return;
+    const row = event.target.closest('.msg');
+    const m = state.messages.find(item => item.peer_key === state.active && item.msg_id === Number(row?.dataset.id));
+    if (m?.media_kind === 'file' && !m.deleted && !m.ttl && !m.pending) void documentAction(m);
+  });
   bindPhotoViewer();
   bindViewerMenu();
   bindSurfaceMenu();
@@ -28176,7 +28439,10 @@ function bindApp() {
     const delta = lastHistoryLoad === state.chatLoad ? box.scrollTop - lastHistoryTop : 0;
     lastHistoryLoad = state.chatLoad;
     lastHistoryTop = box.scrollTop;
-    if (box.scrollTop < (!state.memFrom && delta < 0 ? lead : HISTORY_EDGE)) loadOlder();
+    // Restoring the anchor after a short prepend increases scrollTop.
+    // Compact rows can still be inside HISTORY_EDGE at that point. Don't
+    // treat that correction as a second request for older messages.
+    if (delta <= 0 && box.scrollTop < (!state.memFrom && delta < 0 ? lead : HISTORY_EDGE)) loadOlder();
     // The bottom of the current DOM window is not the end of history.
     // Extend one contiguous page, not the entire remaining memory cache.
     // Trimming the head must not move the reader past unread intermediate rows.
@@ -29177,6 +29443,12 @@ async function boot() {
         accountView.negotiated = true;
       }
       if (!bound) {
+        if (useBridge()) {
+          try {
+            const rules = await withTimeout(api('/api/local-clock'), 1500, 'Clock unavailable');
+            if (Array.isArray(rules) && rules.length) localClockRules = rules;
+          } catch { /* Older cores use the system WebView clock. */ }
+        }
         LANG = pickLang();
         applyLocale();
         bindLogin();

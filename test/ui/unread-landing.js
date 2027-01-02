@@ -156,7 +156,14 @@ const row = (id, key = GROUP, floor = 600) => ({
       lines: ['1px', '1px'],
     };
     assert.deepEqual(dividerStyle.unread, separatorGeometry, 'unread divider keeps its effective spacing and hover backing');
-    assert.deepEqual(dividerStyle.date, separatorGeometry, 'date divider shares the same effective geometry');
+    assert.deepEqual(dividerStyle.date, {
+      geometry: ['flex', 'center', 'center', '10px', '8px', '8px', 'stretch'],
+      label: ['0px', '12px', '12px', '1px', '99px', '12px', 'nowrap'],
+      lines: ['1px', '1px'],
+    }, 'date pill has compact spacing and a rounded backing');
+    assert.deepEqual(await page.$eval('#messages .date-pill', el => [
+      getComputedStyle(el).position, getComputedStyle(el,'::before').display, getComputedStyle(el,'::after').display,
+    ]), ['sticky','none','none'], 'dates stick without full-width rules');
 
     // Enter sends from the landing, not only from the bottom of the chat.
     await page.click('#composer');

@@ -158,7 +158,7 @@ func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	if body.Peer == "" || body.MsgID <= 0 {
+	if body.Peer == "" || body.MsgID <= 0 || body.Variant == tg.ChatDocument {
 		fail(w, http.StatusBadRequest, errors.New("peer and msg_id are required"))
 		return
 	}

@@ -12773,8 +12773,10 @@ function documentFace(job) {
   return {label, icon:`<svg viewBox="0 0 24 24">${ring}<path d="${path}"/></svg>`, status:busy ? pct+'%' : job?.state === 'failed' ? t('Retry') : ''};
 }
 function paintDocument(m, job) {
-  documents.set(documentKey(m), job);
-  if (state.active !== m.peer_key) return;
+  const key = documentKey(m);
+  documents.set(key, job);
+  if (state.active !== m.peer_key || !state.messages.some(item =>
+      item.msg_id === m.msg_id && item.media_kind === 'file' && documentKey(item) === key)) return;
   const el = $(`#messages .msg[data-id="${m.msg_id}"] [data-document]`);
   if (!el) return;
   const face = documentFace(job);
@@ -12799,7 +12801,7 @@ async function syncDocuments() {
 }
 function documentProgress(event) {
   for (const [key,job] of documents) {
-    if (job.id !== event.id) continue;
+    if (!job || job.id !== event.id) continue;
     const [scope,peer,id,doc_id] = JSON.parse(key);
     if (scope !== chatMenuScope()) return;
     const m = {peer_key:peer,msg_id:id,media_json:JSON.stringify({doc_id})};
@@ -12811,7 +12813,7 @@ function documentProgress(event) {
 async function documentAction(m, action) {
   const key = documentKey(m);
   const job = documents.get(key);
-  if (job?.waiting || accountView.changing || state.selectMode) return;
+  if (job?.waiting || accountView.changing || state.selectMode || m.noforwards === 'protected') return;
   if (action === 'save' && documentBusy(job)) { job.saveAfter = true; return; }
   const cancel = documentBusy(job);
   const op = job?.state === 'done' ? action || 'open' : 'download';
@@ -12821,7 +12823,7 @@ async function documentAction(m, action) {
   try {
     const {download} = await api(cancel ? '/api/downloads/action' : '/api/document', {method:'POST',body:JSON.stringify(body)});
     if (key !== documentKey(m)) return;
-    paintDocument(m, {...download,saveAfter});
+    paintDocument(m, {...download,saveAfter:saveAfter && download.state !== 'done'});
     if (saveAfter && download.state === 'done') void documentAction(m,'save');
   } catch (err) {
     if (key !== documentKey(m)) return;
@@ -13342,6 +13344,8 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
     const isDocument = m.media_kind === 'file';
     if (isDocument) {
       cls.push(' has-document');
+      if (!hasCaption && !keyboard && !m.reply_to && !m.forwarded && !m.deleted &&
+          !m.hidden && !reactionList(m.reactions)?.length) cls.push(' compact-document');
       rowCls.push(' has-document');
     }
     const extension = isDocument && name.match(/\.([a-z0-9]{1,6})$/i)?.[1].toUpperCase();
@@ -15553,7 +15557,7 @@ function renderMessages(forceFrom) {
     clearMessagesPaintWait();
   }
   const box = $('#messages');
-  if (state.messages.some(m => m.media_kind === 'file')) void syncDocuments();
+  if (documentScope !== chatMenuScope() && state.messages.some(m => m.media_kind === 'file')) void syncDocuments();
   const focusedInline = captureInlineFocus(box);
   const focusedRow = captureRowFocus(box);
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
@@ -15663,6 +15667,7 @@ function appendDOM(msgs) {
   let html = '';
   for (const m of msgs) html += messageMarkup(m, ctx);
   state.msgCtx = ctx;
+  if (msgs.some(m => m.media_kind === 'file')) void syncDocuments();
   const added = nodesFromHTML(html);
   if (atBottom && msgs.length === 1) added.querySelector('.msg')?.classList.add('arriving');
   box.appendChild(added);
@@ -27633,8 +27638,9 @@ function bindApp() {
   });
   $('#messages').addEventListener('click', event => {
     if (!event.isTrusted || state.selectMode || !event.target.closest('button[data-document]')) return;
-    const m = messageMenuMessage(event.target.closest('.msg'));
-    if (m?.media_kind === 'file') void documentAction(m);
+    const row = event.target.closest('.msg');
+    const m = state.messages.find(item => item.peer_key === state.active && item.msg_id === Number(row?.dataset.id));
+    if (m?.media_kind === 'file' && !m.deleted && !m.ttl && !m.pending) void documentAction(m);
   });
   bindPhotoViewer();
   bindViewerMenu();

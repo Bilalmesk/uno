@@ -307,8 +307,8 @@ const AR = {
   'Telegram does not allow a direct call with this person.': 'لا يسمح تيليجرام بمكالمة مباشرة مع هذا الشخص.',
   'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
   'Calls go through the Telegram relay, so the other person does not see your IP address. Telegram can see who you call and when.': 'تمر المكالمات عبر خادم ترحيل تيليجرام، لذا لا يرى الطرف الآخر عنوان IP الخاص بك. ويمكن لتيليجرام أن ترى بمن تتصل ومتى.',
-  'The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.': 'لم تبدأ المكالمة: لم يمنح تيليجرام هذه المكالمة خادم ترحيل. لا يتصل Uno مباشرة لأن ذلك سيكشف عنوان IP الخاص بك.',
-  'turn endpoints': 'نقاط TURN', 'reflectors': 'نقاط الترحيل',
+  'Could not connect through a relay. Uno avoids direct calls to protect your IP address.': 'تعذّر الاتصال عبر خادم ترحيل. يتجنب Uno الاتصال المباشر لحماية عنوان IP الخاص بك.',
+  'TURN offered': 'عروض TURN', 'Configurable': 'صالحة للإعداد', 'Reflectors': 'خوادم الانعكاس',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
   // that is what is printed on the keyboard; only the sentences are translated.
@@ -8324,12 +8324,12 @@ function callPhase(payload) {
   }
   endOutgoingCall(view, false);
   if (payload.phase === 'relay') {
-    // The counts are the point: the first real call then says whether Telegram
-    // offers turn entries at all, which is what decides if relay-only needs the
-    // reflector protocol.
-    const offered = payload.turn === undefined ? ''
-      : ` (${t('turn endpoints')}: ${payload.turn}, ${t('reflectors')}: ${payload.reflectors})`;
-    toast(t('The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.') + offered, true);
+    const counts = [];
+    if (payload.turn !== undefined) counts.push(`${t('TURN offered')}: ${payload.turn}`);
+    if (payload.usable !== undefined) counts.push(`${t('Configurable')}: ${payload.usable}`);
+    if (payload.reflectors !== undefined) counts.push(`${t('Reflectors')}: ${payload.reflectors}`);
+    const detail = counts.length ? ' (' + counts.join(' · ') + ')' : '';
+    toast(t('Could not connect through a relay. Uno avoids direct calls to protect your IP address.') + detail, true);
   }
   else if (payload.phase === 'failed') toast(t('The call could not connect.'), true);
   else if (payload.phase === 'private') toast(t('Telegram does not allow a direct call with this person.'), true);

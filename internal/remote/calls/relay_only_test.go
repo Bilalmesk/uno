@@ -2,6 +2,7 @@ package calls
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -86,7 +87,12 @@ func TestRelayOnlyRejectsMalformedTURNBeforeICE(t *testing.T) {
 		}
 		for _, outgoing := range []bool{true, false} {
 			conn := NewClient(nil, Options{}).newCallConn(outgoing)
-			if err := conn.open(conns); !errors.Is(err, ErrNoRelay) || conn.gatherer != nil {
+			err := conn.open(conns)
+			var refusal *NoRelayError
+			if !errors.As(err, &refusal) || refusal.Turn != 1 || refusal.Usable != 0 {
+				t.Fatalf("expected one offered and zero configurable entries, got %v", err)
+			}
+			if !errors.Is(err, ErrNoRelay) || conn.gatherer != nil {
 				t.Fatalf("endpoint %+v, outgoing=%v: want refusal before gathering, got %v", tc, outgoing, err)
 			}
 		}
@@ -121,7 +127,7 @@ func TestNoRelayErrorNamesReflectorEndpoints(t *testing.T) {
 	// The counts are what makes the first real call decisive, so they must
 	// survive as data, not only as prose.
 	var nre *NoRelayError
-	if !errors.As(withReflector, &nre) || nre.Reflectors != 1 || nre.Turn != 0 {
+	if !errors.As(withReflector, &nre) || nre.Reflectors != 1 || nre.Turn != 0 || nre.Usable != 0 {
 		t.Fatalf("refusal counts = %#v", nre)
 	}
 	turn, reflectors := relayEndpoints([]tg.PhoneConnectionClass{
@@ -503,4 +509,139 @@ func TestRelayUnavailableAfterEmptyGathering(t *testing.T) {
 	if ok.RelayUnavailable() {
 		t.Fatal("a relay candidate was reported as unavailable")
 	}
+}
+
+// The counts a refusal shows are taken from the offer confirmed before
+// gathering, so they have to outlive a gathering that finds nothing. This is the
+// deterministic half of that property: no network and no timing, just the
+// summary recorded at confirm time and the empty gather that follows it.
+func TestRelayCountsSurviveEmptyGathering(t *testing.T) {
+	conns := []tg.PhoneConnectionClass{
+		&tg.PhoneConnectionWebrtc{Turn: true, IP: "192.0.2.10", Port: 3478, Username: "u", Password: "p"},
+		&tg.PhoneConnectionWebrtc{Stun: true, IP: "192.0.2.11", Port: 3478},
+		&tg.PhoneConnection{IP: "192.0.2.12", Port: 443, PeerTag: []byte{1, 2, 3, 4}},
+	}
+	client := NewClient(nil, Options{})
+	client.noteOffered(conns)
+	conn := client.newCallConn(true)
+	conn.gatheringComplete()
+	if !conn.RelayUnavailable() {
+		t.Fatal("empty gathering did not report a missing relay")
+	}
+	if offered, usable, reflectors := client.RelayCounts(); offered != 1 || usable != 1 || reflectors != 1 {
+		t.Fatalf("counts after empty gathering = %d offered, %d usable, %d reflectors", offered, usable, reflectors)
+	}
+	// The refusal carries the same numbers, so the window, the log line and the
+	// summary cannot disagree about what Telegram offered.
+	var refusal *NoRelayError
+	if err := noRelayError(conns); !errors.As(err, &refusal) ||
+		refusal.Turn != 1 || refusal.Usable != 1 || refusal.Reflectors != 1 {
+		t.Fatalf("refusal counts disagree with the offer: %v", err)
+	}
+}
+
+// The refusal states both numbers, because the sentence it used to print was true
+// and unhelpful: it could not tell "Telegram sent nothing" from "Telegram sent
+// something this client cannot use".
+//
+// The counting unit is entries, in both numbers. A turn entry with no port was
+// still issued, so it is offered and not usable; one entry carrying both an IPv4
+// and an IPv6 address is one entry, offered once and usable once, even though
+// relayServers builds a URL for each address. The last case below pins that
+// difference rather than leaving it to the comment.
+func TestNoRelayErrorSaysWhatWasOfferedAndWhatWasUsable(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		conns                  []tg.PhoneConnectionClass
+		offered, usable, refls int
+	}{
+		{
+			name: "offered but unusable",
+			conns: []tg.PhoneConnectionClass{
+				&tg.PhoneConnectionWebrtc{Turn: true, IP: "192.0.2.10", Port: 65536, Username: "u", Password: "p"},
+				&tg.PhoneConnection{IP: "192.0.2.11", Port: 443, PeerTag: []byte{1}},
+			},
+			offered: 1, usable: 0, refls: 1,
+		},
+		{
+			name: "offered with no port",
+			conns: []tg.PhoneConnectionClass{
+				&tg.PhoneConnectionWebrtc{Turn: true, IP: "192.0.2.10", Port: 0, Username: "u", Password: "p"},
+			},
+			offered: 1, usable: 0,
+		},
+		{
+			// No credentials: usableRelay refuses it, but Telegram still sent it,
+			// so it is offered and not usable. The summary tests cover this entry
+			// elsewhere; the refusal's own table has to say it too, or the table
+			// is only as complete as the last reviewer's memory.
+			name: "offered with no credentials",
+			conns: []tg.PhoneConnectionClass{
+				&tg.PhoneConnectionWebrtc{Turn: true, IP: "192.0.2.10", Port: 3478},
+			},
+			offered: 1, usable: 0,
+		},
+		{
+			// A usable entry must not be lost beside an unusable one, and the
+			// sentence has to show both arrived.
+			name: "one usable and one unusable together",
+			conns: []tg.PhoneConnectionClass{
+				&tg.PhoneConnectionWebrtc{Turn: true, IP: "192.0.2.10", Port: 3478, Username: "u", Password: "p"},
+				&tg.PhoneConnectionWebrtc{Turn: true, IP: "192.0.2.11", Port: 65536, Username: "u", Password: "p"},
+			},
+			offered: 2, usable: 1,
+		},
+		{
+			name: "one entry with two addresses",
+			conns: []tg.PhoneConnectionClass{
+				&tg.PhoneConnectionWebrtc{Turn: true, IP: "192.0.2.10", Ipv6: "2001:db8::10", Port: 3478, Username: "u", Password: "p"},
+			},
+			offered: 1, usable: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := noRelayError(tc.conns)
+			var nre *NoRelayError
+			if !errors.As(err, &nre) {
+				t.Fatalf("noRelayError = %v; want a NoRelayError", err)
+			}
+			if nre.Turn != tc.offered || nre.Usable != tc.usable || nre.Reflectors != tc.refls {
+				t.Fatalf("refusal counts = %d offered, %d usable, %d reflector; want %d, %d and %d",
+					nre.Turn, nre.Usable, nre.Reflectors, tc.offered, tc.usable, tc.refls)
+			}
+			want := fmt.Sprintf("no usable relay endpoint: Telegram offered %s, %d of which this client can configure, and %s.",
+				entryWord(tc.offered, "turn"), tc.usable, entryWord(tc.refls, "reflector"))
+			if got := nre.Error(); got != want {
+				t.Fatalf("the refusal reads %q; want %q", got, want)
+			}
+		})
+	}
+}
+
+// One entry, two addresses, two URLs. The sentence counts entries, so the URL
+// count is a separate fact and has to be asserted separately, or a later change
+// could conflate the two and still pass the count tests.
+func TestOneRelayEntryWithTwoAddressesIsOneEndpointAndTwoURLs(t *testing.T) {
+	conns := []tg.PhoneConnectionClass{
+		&tg.PhoneConnectionWebrtc{Turn: true, IP: "192.0.2.10", Ipv6: "2001:db8::10", Port: 3478, Username: "u", Password: "p"},
+	}
+	if offered, _ := relayEndpoints(conns); offered != 1 {
+		t.Fatalf("offered = %d; want 1 entry", offered)
+	}
+	if usable := usableTurn(conns); usable != 1 {
+		t.Fatalf("usable = %d; want 1 entry", usable)
+	}
+	if servers := relayServers(conns); len(servers) != 2 {
+		t.Fatalf("relayServers built %d URLs from a dual-address entry; want 2", len(servers))
+	}
+}
+
+// The sentence counts entries, and says so. Written here rather than reusing
+// entryCount, so a change to the wording has to change this expectation too
+// instead of silently agreeing with itself.
+func entryWord(n int, kind string) string {
+	if n == 1 {
+		return "1 " + kind + " entry"
+	}
+	return strconv.Itoa(n) + " " + kind + " entries"
 }

@@ -200,9 +200,10 @@ func (c *outgoingCall) report(phase string) {
 }
 
 // relayRefused records what Telegram offered, for a refusal the window can read.
-func (c *outgoingCall) relayRefused(turn, reflectors int) {
+func (c *outgoingCall) relayRefused(turn, usable, reflectors int) {
 	c.relayDetail = map[string]string{
 		"turn":       fmt.Sprint(turn),
+		"usable":     fmt.Sprint(usable),
 		"reflectors": fmt.Sprint(reflectors),
 	}
 }
@@ -247,10 +248,10 @@ func (c *outgoingCall) run() {
 		var noRelay *calls.NoRelayError
 		switch {
 		case errors.As(err, &noRelay):
-			// Telegram gave this call no relay endpoint, so there is no path
+			// Telegram gave this call no configurable relay endpoint, so there is no path
 			// that keeps the address private. Refuse it visibly, with the counts
 			// that say which world we are in; never dial directly.
-			c.relayRefused(noRelay.Turn, noRelay.Reflectors)
+			c.relayRefused(noRelay.Turn, noRelay.Usable, noRelay.Reflectors)
 			phase = "relay"
 		case tgerr.Is(err, "USER_PRIVACY_RESTRICTED"):
 			phase = "private"
@@ -300,8 +301,7 @@ func (c *outgoingCall) run() {
 			// path, and it is not retried over a direct connection.
 			gathered = nil
 			if conn.RelayUnavailable() {
-				turn, reflectors := conn.RelayEndpoints()
-				c.relayRefused(turn, reflectors)
+				c.relayRefused(c.client.RelayCounts())
 				phase = "relay"
 				return
 			}

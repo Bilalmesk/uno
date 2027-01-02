@@ -382,6 +382,13 @@ start_fixture 8923 app-entities-all || exit 1
 run node test/ui/entity-types.js http://127.0.0.1:8923/
 stop_fixture
 
+# A deletion that lands while no page request is in flight: the page above still
+# carries the id, and the list must refuse it. Needs a chat long enough to have a
+# page above the one it opened on, which is the app-long fixture.
+start_fixture 8937 app-long || exit 1
+run node test/ui/window-deletions.js http://127.0.0.1:8937/#peer=user:1
+stop_fixture
+
 start_fixture 8919 app-blanks || exit 1
 run node test/ui/message-blanks.js http://127.0.0.1:8919/
 stop_fixture

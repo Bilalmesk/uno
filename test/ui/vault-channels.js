@@ -442,6 +442,12 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       // of rows shown.
       const coverage = total.slice(total.indexOf('تعذّرت قراءة'));
       assert.ok(coverage.includes(digits.dropped), `the coverage sentence carries the dropped count: ${total}`);
+      // The count is isolated the way the neighbouring totals strings isolate
+      // theirs, and that is asserted rather than assumed: a numeral that is
+      // present but unisolated renders in the wrong order for an Arabic reader,
+      // which is the failure the isolate exists to prevent.
+      assert.ok(coverage.includes('\u2066' + digits.dropped + '\u2069'),
+        `the dropped count is bidi-isolated: ${JSON.stringify(coverage)}`);
       assert.ok(!coverage.includes(digits.shown),
         `and never the count of rows shown, which would be the other direction: ${total}`);
     });

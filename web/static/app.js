@@ -213,7 +213,7 @@ const AR = {
   'Total: {posts} indexed posts, {variants} variants, {size} of known size.': 'المجموع: عدد المنشورات المفهرسة \u2066{posts}\u2069، عدد النسخ \u2066{variants}\u2069، الحجم المعروف \u2066{size}\u2069.',
   '{never} of {channels} without a finished scan.': 'لم يكتمل الفحص في \u2066{never}\u2069 من أصل \u2066{channels}\u2069.',
   'Every channel has been scanned.': 'فُحصت كل القنوات.',
-  'This total covers the rows shown; {dropped} could not be read.': 'هذا المجموع يغطي الصفوف المعروضة؛ تعذّرت قراءة {dropped}.',
+  'This total covers the rows shown; {dropped} could not be read.': 'هذا المجموع يغطي الصفوف المعروضة؛ تعذّرت قراءة \u2066{dropped}\u2069.',
   // The byte is the one size unit spelled out rather than drawn as a symbol,
   // and Arabic counts bytes with one word for every number.
   'byte': 'بايت',

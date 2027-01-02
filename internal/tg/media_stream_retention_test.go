@@ -107,6 +107,15 @@ func TestPausedMediaRetentionRepeatedInsert(t *testing.T) {
 	}
 }
 
+// Remaining proof, stated rather than implied: this test calls rememberPaused
+// directly, so it does not exercise the held pause -> replacement -> publication
+// interleaving in production. Two branches of the guard are not reachable
+// through PauseStream without a seam: a hint arriving while a successor stream is
+// live for the same cache id, and a successive pause publishing an older hint
+// than the one already held. OpenStream can also consume a hint before keepStream
+// registers the successor, so this guard alone does not prove atomic pause/reopen
+// ownership. A deterministic held PauseStream case is the follow-up; nothing here
+// should be read as covering it.
 func TestDelayedPausedMediaPublication(t *testing.T) {
 	now := time.Now()
 	m := &Manager{}

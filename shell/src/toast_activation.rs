@@ -65,8 +65,18 @@ pub use windows_impl::start;
 mod windows_impl {
     use super::CLSID_TEXT;
     use std::sync::Arc;
-    use windows::core::{implement, GUID, Interface, IUnknown, PCWSTR};
-    use windows::Win32::Foundation::{BOOL, CLASS_E_NOAGGREGATION};
+    // windows 0.62 still has the macro: it lives in windows-implement and
+    // windows-core re-exports it, so `#[implement]` keeps working through the
+    // same path. What moved is the types the macro and the interface traits
+    // name, and that is the whole of this migration on the toast side:
+    //
+    // - `BOOL` left `Win32::Foundation` for `windows_core` (it is windows-result's
+    //   `BOOL(i32)` now), and `IClassFactory_Impl::LockServer` names it there.
+    // - `IClassFactory_Impl::CreateInstance` takes `Ref<IUnknown>` instead of
+    //   `Option<&IUnknown>`, so the aggregation check asks `is_null()`.
+    // - `INotificationActivationCallback_Impl::Activate` did not change shape:
+    //   `&PCWSTR`, `&PCWSTR`, `*const NOTIFICATION_USER_INPUT_DATA`, `u32`.
+    use windows::Win32::Foundation::CLASS_E_NOAGGREGATION;
     use windows::Win32::System::Com::{
         CoIncrementMTAUsage, CoInitializeEx, CoRegisterClassObject, IClassFactory, IClassFactory_Impl,
         CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, REGCLS_MULTIPLEUSE,
@@ -74,8 +84,9 @@ mod windows_impl {
     use windows::Win32::UI::Notifications::{
         INotificationActivationCallback, INotificationActivationCallback_Impl, NOTIFICATION_USER_INPUT_DATA,
     };
+    use windows_core::{implement, Ref, BOOL, GUID, Interface, IUnknown, PCWSTR};
 
-    type Deliver = Arc<dyn Fn(String) + Send + Sync>;
+    pub(super) type Deliver = Arc<dyn Fn(String) + Send + Sync>;
 
     fn clsid() -> GUID {
         GUID::from_u128(super::clsid_u128(CLSID_TEXT).expect("CLSID_TEXT is a class id"))
@@ -124,8 +135,8 @@ mod windows_impl {
     }
 
     #[implement(INotificationActivationCallback)]
-    struct Activator {
-        deliver: Deliver,
+    pub(super) struct Activator {
+        pub(super) deliver: Deliver,
     }
 
     impl INotificationActivationCallback_Impl for Activator_Impl {
@@ -150,18 +161,23 @@ mod windows_impl {
     }
 
     #[implement(IClassFactory)]
-    struct Factory {
-        deliver: Deliver,
+    pub(super) struct Factory {
+        pub(super) deliver: Deliver,
     }
 
     impl IClassFactory_Impl for Factory_Impl {
         fn CreateInstance(
             &self,
-            outer: Option<&IUnknown>,
+            outer: Ref<'_, IUnknown>,
             interface: *const GUID,
             object: *mut *mut core::ffi::c_void,
         ) -> windows::core::Result<()> {
-            if outer.is_some() {
+            // `Ref` is the new spelling of "an interface pointer that may be
+            // null", and this check is the one line in the migration that fails
+            // silently if it is got wrong: dropping it compiles, and the class
+            // object then accepts aggregation it must refuse. A null `outer` is
+            // still the ordinary case; only the way it is asked changed.
+            if !outer.is_null() {
                 return Err(CLASS_E_NOAGGREGATION.into());
             }
             let activator: INotificationActivationCallback = Activator {
@@ -236,5 +252,99 @@ mod tests {
             assert!(literal.starts_with('"') && literal.ends_with('"'), "{literal}");
             assert_eq!(serde_json::from_str::<String>(literal).unwrap(), nasty);
         }
+    }
+}
+
+/// The activation path on its own: no toast, no window, no notification centre.
+///
+/// This is the half a compile cannot check and a screenshot checks only once. A
+/// toast click reaches the process through exactly two COM objects built in this
+/// module, so both are built here and asked to deliver a launch string: the
+/// activator Windows calls, and the factory that produces it on a cold start.
+#[cfg(all(test, windows))]
+mod activation_tests {
+    use super::windows_impl::{Activator, Deliver, Factory};
+    use std::sync::{Arc, Mutex};
+    use windows::core::{HSTRING, IUnknown, PCWSTR};
+    use windows::Win32::System::Com::IClassFactory;
+    use windows::Win32::UI::Notifications::INotificationActivationCallback;
+
+    const LAUNCH: &str = r#"{"peer":"user:2","msg_id":1401,"owner":"7"}"#;
+
+    /// A deliver callback that remembers what it was handed.
+    fn sink() -> (Deliver, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let into = seen.clone();
+        let deliver: Deliver = Arc::new(move |launch| {
+            if let Ok(mut held) = into.lock() {
+                held.push(launch);
+            }
+        });
+        (deliver, seen)
+    }
+
+    /// `Activate` is the method Windows calls on a toast click. Calling it here
+    /// exercises the generated vtable, the UTF-16 decode and the hand-off to the
+    /// page, which is every line on the toast side a wrong rewrite would break.
+    #[test]
+    fn the_activator_hands_the_launch_to_the_page() {
+        let (deliver, seen) = sink();
+        let activator: INotificationActivationCallback = Activator { deliver }.into();
+        let args = HSTRING::from(LAUNCH);
+        unsafe { activator.Activate(PCWSTR::null(), PCWSTR(args.as_ptr()), &[]) }
+            .expect("Activate returns Ok");
+        let delivered = seen.lock().expect("sink");
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0], LAUNCH);
+    }
+
+    /// An activation with no launch string is not routed: the page would open
+    /// nothing for it, so nothing is delivered.
+    #[test]
+    fn an_empty_launch_is_not_delivered() {
+        let (deliver, seen) = sink();
+        let activator: INotificationActivationCallback = Activator { deliver }.into();
+        let args = HSTRING::from("");
+        unsafe { activator.Activate(PCWSTR::null(), PCWSTR(args.as_ptr()), &[]) }
+            .expect("Activate returns Ok");
+        assert!(seen.lock().expect("sink").is_empty());
+    }
+
+    /// The factory is what Windows gets on a cold start: it asks for
+    /// INotificationActivationCallback and calls Activate on what comes back.
+    #[test]
+    fn the_factory_builds_an_activator_that_delivers() {
+        let (deliver, seen) = sink();
+        let factory: IClassFactory = Factory { deliver }.into();
+        let activator: INotificationActivationCallback =
+            unsafe { factory.CreateInstance(None::<&IUnknown>) }.expect("CreateInstance");
+        let args = HSTRING::from(LAUNCH);
+        unsafe { activator.Activate(PCWSTR::null(), PCWSTR(args.as_ptr()), &[]) }
+            .expect("Activate returns Ok");
+        let delivered = seen.lock().expect("sink");
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0], LAUNCH);
+    }
+
+    /// Aggregation is still refused. A rewrite that ignored `outer` would compile
+    /// and hand back a class object that lies about its identity.
+    #[test]
+    fn the_factory_refuses_aggregation() {
+        let (deliver, _seen) = sink();
+        let factory: IClassFactory = Factory { deliver }.into();
+        let (outer_deliver, _outer_seen) = sink();
+        let outer: IUnknown = Activator { deliver: outer_deliver }.into();
+        let built: windows::core::Result<INotificationActivationCallback> =
+            unsafe { factory.CreateInstance(Some(&outer)) };
+        assert!(built.is_err());
+    }
+
+    /// The registration itself: `CoRegisterClassObject` accepting this product's
+    /// CLSID is what lets a cold click start the app at all.
+    #[test]
+    fn the_class_factory_registers_for_the_product_class_id() {
+        let (deliver, _seen) = sink();
+        let registered = super::start(move |launch| deliver(launch));
+        assert!(registered.is_ok(), "{registered:?}");
     }
 }

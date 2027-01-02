@@ -23,6 +23,7 @@ fs.writeFileSync(fakeCommand, `#!/usr/bin/env bash
 echo "$*" >> "$FAKE_CALLS"
 case "$1" in
   fallocate)
+    if [ "$FAKE_MODE" = killed ]; then exit 137; fi
     if [ "\${FAKE_MODE}" = timeout ]; then head -c 4096 /dev/zero > "$FAKE_FILE"; sleep 30; fi
     if [ "\${FAKE_MODE}" != success ]; then head -c 4096 /dev/zero > "$FAKE_FILE"; echo "fallocate: cannot open $FAKE_FILE: No space left on device" >&2; exit 3; fi
     head -c 4096 /dev/zero > "$FAKE_FILE" ;;
@@ -74,11 +75,18 @@ assert.ok(ok.exists, 'a working swap file stays');
 //    given back - the file is gone, not merely asked to go.
 const slow = setup('timeout', { bound: 1 });
 assert.equal(slow.status, 0, 'a timed-out setup must not fail the script');
-assert.match(slow.stderr, /did not finish within its 1s bound \(exit (124|137)\)/,
+assert.match(slow.stderr, /did not finish within its 1s bound \(exit 124\)/,
   `a timeout must say so and carry the status: ${slow.stderr}`);
 assert.ok(!/failed \(exit/.test(slow.stderr), 'a timeout must not also read as a plain failure');
 assert.ok(slow.calls.some((c) => c.startsWith('rm ')), 'a timed-out setup must remove the file');
 assert.ok(!slow.exists, 'the partially allocated file must be gone after a timeout');
+
+// A forced kill leaves ownership of outstanding writes uncertain.
+const killed = setup('killed');
+assert.equal(killed.status, 0);
+assert.match(killed.stderr, /did not finish .*exit 137/);
+assert.ok(killed.exists);
+assert.ok(!killed.calls.some(c => /^(rm|swapoff|swapon) /.test(c)));
 
 // 3. It fails for its own reason: the setup's own status and its own last line,
 //    not a timeout, and the space is given back.
@@ -131,4 +139,4 @@ fs.rmSync(swapfile);
 fs.unlinkSync(calls);
 fs.unlinkSync(fakeCommand);
 fs.rmdirSync(dir);
-console.log('Swap setup passed all eight allocation, timeout and cleanup cases.');
+console.log('Swap setup passed all nine allocation, timeout and cleanup cases.');

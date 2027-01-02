@@ -334,8 +334,8 @@ run() {
 
 start_fixture 8901 || exit 1
 # The setup that ran before this shard, proved against disposable fixtures: success,
-# timeout and a plain failure are three outcomes, and every unsuccessful one gives
-# the space back. It rides with the first fixture group because a runner whose
+# timeout, plain failure and uncertain cleanup. Keep it in the first group
+# because a runner whose
 # fixture never bound must run no harness at all - this one included.
 run node test/ui/swap-setup.js
 run node test/ui/test.js http://127.0.0.1:8901/#peer=user:1

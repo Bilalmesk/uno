@@ -153,6 +153,10 @@ const seed = 1731589200;
           }
           // Nobody in this fictional account has posted a story.
           if (url.pathname === '/api/stories') return Response.json({peers:[]});
+          // The startup asks for the platform's clock rules on every transport
+          // now, so the demo models it: a machine with no rules of its own
+          // answers an empty list, which is what a real one does off Windows.
+          if (url.pathname === '/api/local-clock') return Response.json([]);
           if (url.pathname.startsWith('/api/') && method !== 'GET') return unexpected(method, url);
           switch (url.pathname) {
             case '/api/about': return Response.json({name:'Uno', version:'dev'});

@@ -6,7 +6,7 @@
 // same account" from "same id, other account" if the ids really do collide.
 const { A, B } = require('./fixture-accounts-ids');
 
-const SCOPES = { primary: 'a'.repeat(32), [B.profile]: 'b'.repeat(32) };
+const SCOPES = { [A.profile]: A.scope, [B.profile]: B.scope };
 
 async function install(page) {
   await page.evaluateOnNewDocument((ids) => {
@@ -14,7 +14,7 @@ async function install(page) {
     const scopeOf = (id) => ids.scopes[id] || ids.scopes.primary;
     const scope = () => scopeOf(active());
     const label = () => active() === 'primary' ? 'First Account' : 'Second Account';
-    // The same three chats in both accounts, with the same ids.
+    // The same two chats in both accounts, with the same ids.
     const chats = () => [{
       peer: { key: 'user:7', kind: 'user', title: 'Private in ' + label() },
       dialog: { peer_key: 'user:7', order_ts: 4, unread: 0 },
@@ -70,11 +70,11 @@ async function install(page) {
           profiles: [{ id: 'primary', label: 'First Account' }, { id: ids.secondProfile, label: 'Second Account' }],
         });
       }
+      if (view !== scope()) return reply(409, { error: 'stale profile' });
       if (path === '/api/accounts/select') {
         const next = req.body.id;
         return reply(200, { reload: true }, view, () => { sessionStorage.fixtureActive = next; });
       }
-      if (view !== scope()) return reply(409, { error: 'stale profile' });
       if (path === '/api/state') {
         return reply(200, {
           state: 'ready', configured: true, device_name: 'Fixture desktop',

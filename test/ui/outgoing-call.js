@@ -67,6 +67,39 @@ const puppeteer = require('puppeteer-core');
       await page.evaluate(() => handleEvent('state', {
         ...state.status, caps: { ...state.status.caps, outgoing_calls: true },
       }));
+      // Exercise a terminal event without opening a microphone or contacting a peer.
+      const refusal = await page.evaluate(() => {
+        showOutgoingCall(false);
+        outgoingCall.sent = true;
+        handleEvent('outgoing_call', { id: outgoingCall.id, phase: 'relay', turn: '3', usable: '1', reflectors: '2' });
+        return document.querySelector('.toast.bad:last-child')?.textContent || '';
+      });
+      for (const label of lang === 'ar'
+        ? ['تعذّر الاتصال', 'عروض TURN: 3', 'صالحة للإعداد: 1', 'خوادم الانعكاس: 2']
+        : ['Could not connect', 'TURN offered: 3', 'Configurable: 1', 'Reflectors: 2']) {
+        assert.ok(refusal.includes(label), label + ' missing from ' + refusal);
+      }
+      assert.equal(await page.evaluate(() => dials.length), 0);
+      // A terminal event for a call that is not the current one must not publish,
+      // and the same event for the current call must. The window is reused, so a
+      // late refusal from the previous call would put its counts on this screen.
+      const stale = await page.evaluate(() => {
+        showOutgoingCall(false);
+        outgoingCall.sent = true;
+        const current = outgoingCall.id;
+        const before = document.querySelector('.toast.bad:last-child')?.textContent || '';
+        handleEvent('outgoing_call', { id: current + '-previous', phase: 'relay', turn: '9', usable: '9', reflectors: '9' });
+        const afterStale = document.querySelector('.toast.bad:last-child')?.textContent || '';
+        handleEvent('outgoing_call', { id: current, phase: 'relay', turn: '4', usable: '2', reflectors: '0' });
+        return { before, afterStale, afterCurrent: document.querySelector('.toast.bad:last-child')?.textContent || '' };
+      });
+      assert.equal(stale.afterStale, stale.before, 'a previous call republished to the window: ' + stale.afterStale);
+      assert.ok(!stale.afterStale.includes('9'), 'a previous call reached the screen: ' + stale.afterStale);
+      for (const label of lang === 'ar'
+        ? ['عروض TURN: 4', 'صالحة للإعداد: 2']
+        : ['TURN offered: 4', 'Configurable: 2']) {
+        assert.ok(stale.afterCurrent.includes(label), label + ' missing after a stale event: ' + stale.afterCurrent);
+      }
       for (const narrow of [320, 390, 540, 901, width]) {
         await page.setViewport({ width: narrow, height: 720 });
         const clipped = await page.evaluate(() => {
@@ -105,6 +138,27 @@ const puppeteer = require('puppeteer-core');
         assert.deepEqual(target, ['user:1', video, true, video, Number(video)]);
         await page.click('#call-mute');
         assert.equal(await page.evaluate(() => captured.at(-1).getAudioTracks()[0].enabled), false);
+        await page.waitForFunction(() => !document.querySelector('#call-mute').disabled);
+        assert.equal(await page.evaluate(() => outgoingCall.microphoneSender.track === null), true);
+        await page.evaluate(() => {
+          const sender = outgoingCall.microphoneSender;
+          const replace = sender.replaceTrack.bind(sender);
+          sender.replaceTrack = track => {
+            sender.replaceTrack = replace;
+            return Promise.reject(new Error('synthetic restore failure'));
+          };
+        });
+        await page.click('#call-mute');
+        await page.waitForFunction(() => !document.querySelector('#call-mute').disabled);
+        assert.equal(await page.evaluate(() => !captured.at(-1).getAudioTracks()[0].enabled && !outgoingCall.microphoneSender.track), true);
+        await page.click('#call-mute');
+        await page.waitForFunction(() => {
+          const track = captured.at(-1).getAudioTracks()[0];
+          return track.enabled && outgoingCall.microphoneSender.track === track;
+        });
+        assert.equal(await page.evaluate(() => captured.length), video ? 2 : 1);
+        await page.click('#call-mute');
+        await page.waitForFunction(() => !outgoingCall.microphoneSender.track);
         if (video) {
           await page.evaluate(() => handleEvent('outgoing_call', {id: dials[0].id, phase: 'ended'}));
           assert.equal(await page.$eval('#outgoing-call', el => el.open), true);
@@ -178,10 +232,22 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.evaluate(() => captured.every(s => s.getTracks().every(t => t.readyState === 'ended'))), true);
 
       await page.click('#btn-voice-call');
+      await page.click('#call-start');
+      await page.waitForFunction(() => dials.length === 4);
+      await page.evaluate(() => {
+        outgoingCall.microphoneSender.replaceTrack = () => Promise.reject(new Error('synthetic detach failure'));
+      });
+      await page.click('#call-mute');
+      await page.waitForSelector('#outgoing-call', { hidden: true });
+      assert.equal(await page.evaluate(() => captured.at(-1).getTracks().every(t => t.readyState === 'ended')), true);
+      await page.evaluate(() => window.refuse());
+      assert.equal(await page.evaluate(() => ends.some(e => e.id === dials.at(-1).id)), true);
+
+      await page.click('#btn-voice-call');
       await page.evaluate(() => { handleEvent('peer_deleted', { peer_key: 'user:1' }); });
       assert.equal(await page.$eval('#outgoing-call', el => el.open), false);
       assert.equal(await page.$eval('#btn-voice-call', el => el.hidden), true);
-      assert.equal(await page.evaluate(() => dials.length), 3);
+      assert.equal(await page.evaluate(() => dials.length), 4);
       assert.deepEqual(errors, []);
       await page.close();
     }

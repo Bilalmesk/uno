@@ -1,9 +1,11 @@
 package calls
 
 import (
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -57,6 +59,10 @@ func usableRelay(w *tg.PhoneConnectionWebrtc) bool {
 
 // Telegram supplies literal IPs. Never resolve a hostname or interpret URL
 // syntax from either field. A malformed address need not spoil its sibling.
+//
+// The client contacts the configured TURN server directly for allocation.
+// A loopback server therefore contacts this host, as in relay_call_test.go.
+// This is separate from peer candidates, which use the relay-only transport.
 func relayHosts(w *tg.PhoneConnectionWebrtc) []string {
 	var hosts []string
 	for _, raw := range []string{w.IP, w.Ipv6} {
@@ -91,16 +97,13 @@ func relayServers(conns []tg.PhoneConnectionClass) []webrtc.ICEServer {
 	return servers
 }
 
-// relayEndpoints counts what Telegram actually issued for a call: turn entries,
-// which this package can allocate through, and reflector entries, which it
-// cannot. The counts are the whole answer to "do we need the reflector protocol
-// at all", so every refusal carries them and the first real call says which
-// world we are in.
+// Count each offered TURN entry once, even if it has no usable address or
+// credentials. A dual-address entry can produce two URLs but counts once.
 func relayEndpoints(conns []tg.PhoneConnectionClass) (turn, reflectors int) {
 	for _, conn := range conns {
 		switch c := conn.(type) {
 		case *tg.PhoneConnectionWebrtc:
-			if c != nil && c.Turn && c.Port > 0 {
+			if c != nil && c.Turn {
 				turn++
 			}
 		case *tg.PhoneConnection:
@@ -110,17 +113,24 @@ func relayEndpoints(conns []tg.PhoneConnectionClass) (turn, reflectors int) {
 	return turn, reflectors
 }
 
-// NoRelayError is the refusal, with the endpoint counts that explain it. It is
-// still ErrNoRelay for errors.Is, so callers do not have to type-assert to know
-// a call was refused rather than broken.
+// NoRelayError separates the number of offered entries from the number
+// the client can configure. It carries no addresses or credentials.
 type NoRelayError struct {
 	Turn       int
+	Usable     int
 	Reflectors int
 }
 
 func (e *NoRelayError) Error() string {
-	return fmt.Sprintf("no usable relay endpoint: Telegram offered %d turn endpoint(s) and %d reflector endpoint(s)",
-		e.Turn, e.Reflectors)
+	return fmt.Sprintf("no usable relay endpoint: Telegram offered %s, %d of which this client can configure, and %s.",
+		entryCount(e.Turn, "turn"), e.Usable, entryCount(e.Reflectors, "reflector"))
+}
+
+func entryCount(n int, kind string) string {
+	if n == 1 {
+		return "1 " + kind + " entry"
+	}
+	return strconv.Itoa(n) + " " + kind + " entries"
 }
 
 // Is keeps errors.Is(err, ErrNoRelay) true for every refusal.
@@ -128,8 +138,10 @@ func (e *NoRelayError) Is(target error) bool { return target == ErrNoRelay }
 
 // noRelayError reports a call with nothing to relay through.
 func noRelayError(conns []tg.PhoneConnectionClass) error {
-	turn, reflectors := relayEndpoints(conns)
-	return &NoRelayError{Turn: turn, Reflectors: reflectors}
+	offered, reflectors := relayEndpoints(conns)
+	// usableTurn is the count relayServers would configure, which is what the
+	// refusal has to report beside the offered count.
+	return &NoRelayError{Turn: offered, Usable: usableTurn(conns), Reflectors: reflectors}
 }
 
 // relayCandidateOnly reports whether a gathered candidate may be sent to the
@@ -142,6 +154,139 @@ func noRelayError(conns []tg.PhoneConnectionClass) error {
 // half stops holding.
 func relayCandidateOnly(cand *webrtc.ICECandidate) bool {
 	return cand != nil && cand.Typ == webrtc.ICECandidateTypeRelay
+}
+
+var (
+	codecName    = regexp.MustCompile(`^[a-zA-Z0-9.-]{1,32}$`)
+	feedbackName = regexp.MustCompile(`^[a-zA-Z0-9-]{1,32}$`)
+)
+
+func visibleToken(s string) bool {
+	if len(s) > 256 {
+		return false
+	}
+	for _, ch := range s {
+		if ch < '!' || ch > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+func validRemotePayloads(payloads []sigPayloadType) bool {
+	if len(payloads) > 64 {
+		return false
+	}
+	var seen [128]bool
+	for _, p := range payloads {
+		if p.ID < 0 || p.ID >= len(seen) || seen[p.ID] || !codecName.MatchString(p.Name) ||
+			p.Clockrate < 1 || p.Clockrate > 384000 || p.Channels < 0 || p.Channels > 8 ||
+			len(p.FeedbackTypes) > 16 || len(p.Parameters) > 32 {
+			return false
+		}
+		seen[p.ID] = true
+		for _, f := range p.FeedbackTypes {
+			if !feedbackName.MatchString(f.Type) || (f.Subtype != "" && !feedbackName.MatchString(f.Subtype)) {
+				return false
+			}
+		}
+		for key, value := range p.Parameters {
+			if !visibleToken(key) || !visibleToken(value) || strings.ContainsAny(key, ";=") ||
+				strings.Contains(value, ";") || (key == "" && strings.Contains(value, "=")) {
+				return false
+			}
+		}
+	}
+	// An RTX payload may refer to a codec later in the same media section.
+	for _, p := range payloads {
+		if apt, ok := p.Parameters["apt"]; ok {
+			target, err := strconv.ParseUint(apt, 10, 7)
+			if err != nil || int(target) == p.ID || !seen[target] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validStreamID(s string) bool {
+	return len(s) > 0 && len(s) <= 10 && s[0] != '0' && parseSSRC(s) != 0
+}
+
+// A bad later section must not commit earlier SSRCs or consume the sole
+// negotiation slot. Check the entire offer or answer first.
+func validRemoteChannels(msg *negotiateChannelsMessage) bool {
+	if !validStreamID(msg.ExchangeID) || len(msg.Contents) == 0 || len(msg.Contents) > 16 {
+		return false
+	}
+	streams := make(map[string]bool)
+	for _, c := range msg.Contents {
+		if (c.Type != "audio" && c.Type != "video") || !validStreamID(c.Ssrc) || streams[c.Ssrc] ||
+			len(c.RtpExtensions) > 32 || len(c.SsrcGroups) > 8 || !validRemotePayloads(c.PayloadTypes) {
+			return false
+		}
+		streams[c.Ssrc] = true
+		var extensions [256]bool
+		for _, ext := range c.RtpExtensions {
+			if ext.ID < 1 || ext.ID >= len(extensions) || extensions[ext.ID] || ext.URI == "" || !visibleToken(ext.URI) {
+				return false
+			}
+			extensions[ext.ID] = true
+		}
+		for _, g := range c.SsrcGroups {
+			if len(g.Ssrcs) < 2 || len(g.Ssrcs) > 4 || (g.Semantics != "FID" && g.Semantics != "SIM" && g.Semantics != "FEC-FR") {
+				return false
+			}
+			for _, id := range g.Ssrcs {
+				if !validStreamID(id) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func iceToken(token string, minLength, maxLength int) bool {
+	if len(token) < minLength || len(token) > maxLength {
+		return false
+	}
+	for _, c := range token {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '/') {
+			return false
+		}
+	}
+	return true
+}
+
+// Validate all advertised fingerprints before advancing the single ICE
+// generation. Pion still authenticates the certificate during DTLS.
+func validRemoteSetup(msg *initialSetupMessage) bool {
+	if !iceToken(msg.Ufrag, 4, 256) || !iceToken(msg.Pwd, 22, 256) ||
+		len(msg.Fingerprints) == 0 || len(msg.Fingerprints) > 4 {
+		return false
+	}
+	for _, fp := range msg.Fingerprints {
+		switch fp.Setup {
+		case "active", "passive", "actpass":
+		default:
+			return false
+		}
+		size := map[string]int{"sha-256": 32, "sha-384": 48, "sha-512": 64}[strings.ToLower(fp.Hash)]
+		if size == 0 || len(fp.Fingerprint) != 3*size-1 {
+			return false
+		}
+		for i := 0; i < len(fp.Fingerprint); i += 3 {
+			if i > 0 && fp.Fingerprint[i-1] != ':' {
+				return false
+			}
+			var octet [1]byte
+			if _, err := hex.Decode(octet[:], []byte(fp.Fingerprint[i:i+2])); err != nil {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // A peer's type claim alone can't prove the route. Local TURN-only
@@ -169,13 +314,8 @@ func remoteRelay(line string) *webrtc.ICECandidate {
 		}
 	}
 	foundation := strings.TrimPrefix(fields[0], "candidate:")
-	if len(foundation) == 0 || len(foundation) > 32 {
+	if !iceToken(foundation, 1, 32) {
 		return nil
-	}
-	for _, c := range foundation {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '/') {
-			return nil
-		}
 	}
 	priority, err := strconv.ParseUint(fields[3], 10, 32)
 	if err != nil || fields[3][0] == '0' || len(fields[5]) > 5 {

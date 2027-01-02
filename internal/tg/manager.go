@@ -90,10 +90,12 @@ type Status struct {
 	// encrypted with the platform's user-bound key store.
 	ProtectedAtRest bool `json:"protected_at_rest"`
 	// CodeChannel is where Telegram said it sent the login code: "app",
-	// "sms", "call", "flash" or "missed".
-	CodeChannel string `json:"code_channel,omitempty"`
+	// "sms", "word", "phrase", "call", "flash", "missed" or "unknown".
+	CodeChannel   string `json:"code_channel,omitempty"`
+	CodeBeginning string `json:"code_beginning,omitempty"`
 	// CodeLength is how many digits Telegram said the code has, when it says.
-	CodeLength int `json:"code_length,omitempty"`
+	CodeLength int   `json:"code_length,omitempty"`
+	ResendAt   int64 `json:"resend_at,omitempty"` // Unix milliseconds, shared by call and resend.
 	// CanCall reports whether Telegram offered a phone call as the next way to
 	// deliver the code.
 	CanCall bool `json:"can_call,omitempty"`
@@ -282,7 +284,9 @@ type Manager struct {
 	phone           string
 	codeHash        string
 	codeChannel     string
+	codeBeginning   string
 	codeLength      int
+	resendAt        time.Time
 	canCall         bool
 	passwordHint    string
 	lastSyncAt      int64
@@ -427,14 +431,24 @@ func (m *Manager) Status() Status {
 }
 
 func (m *Manager) statusLocked() Status {
+	var resendAt int64
+	var beginning string
+	if m.state == StateNeedCode {
+		beginning = m.codeBeginning
+	}
+	if m.state == StateNeedCode && !m.resendAt.IsZero() {
+		resendAt = m.resendAt.UnixMilli()
+	}
 	return Status{
-		State:       m.state,
-		Error:       m.err,
-		ProxyRepair: m.state == StateError && m.err == ErrProxyUnavailable.Error(),
-		Self:        m.self,
-		HasAPIID:    m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		Configured:  m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		DeviceName:  m.cfg.DeviceName,
+		ResendAt:      resendAt,
+		CodeBeginning: beginning,
+		State:         m.state,
+		Error:         m.err,
+		ProxyRepair:   m.state == StateError && m.err == ErrProxyUnavailable.Error(),
+		Self:          m.self,
+		HasAPIID:      m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured:    m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName:    m.cfg.DeviceName,
 		// Voice is on: the destination is bound before the microphone opens, a
 		// note recorded in one chat is never posted into another, and a failed
 		// start releases the device. What that leaves unproven is Telegram's own
@@ -503,6 +517,9 @@ func (m *Manager) setState(s State, errMsg string) {
 	}
 	prev := m.state
 	m.state = s
+	if prev == StateNeedCode && s != StateNeedCode {
+		m.codeBeginning = ""
+	}
 	if s != StateReady && m.outgoing != nil {
 		m.outgoing.stop()
 	}
@@ -1163,14 +1180,7 @@ func (m *Manager) SendCode(ctx context.Context, phone string) error {
 	}
 	switch v := sent.(type) {
 	case *tg.AuthSentCode:
-		channel, length, canCall := describeSentCode(v)
-		m.mu.Lock()
-		m.phone = phone
-		m.codeHash = v.PhoneCodeHash
-		m.codeChannel = channel
-		m.codeLength = length
-		m.canCall = canCall
-		m.mu.Unlock()
+		m.rememberCode(phone, v, time.Now())
 		m.setState(StateNeedCode, "")
 		return nil
 	case *tg.AuthSentCodeSuccess:
@@ -1194,9 +1204,13 @@ func (m *Manager) SignIn(ctx context.Context, code string) error {
 	}
 	m.mu.Lock()
 	phone, hash := m.phone, m.codeHash
+	beginning := m.codeBeginning
 	m.mu.Unlock()
 	if phone == "" || hash == "" {
 		return errors.New("request a login code first")
+	}
+	if !matchesCodeBeginning(code, beginning) {
+		return errors.New("check the beginning of the login word or phrase")
 	}
 	if err := m.waitConnected(ctx); err != nil {
 		return err
@@ -1218,6 +1232,30 @@ func (m *Manager) SignIn(ctx context.Context, code string) error {
 	return m.finishLogin(ctx, authz)
 }
 
+func matchesCodeBeginning(code, beginning string) bool {
+	return beginning == "" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(code)), strings.ToLower(beginning))
+}
+
+// Keep the deadline with the current challenge. Reloading the page must
+// neither restart the timeout nor permit an earlier resend.
+func (m *Manager) rememberCode(phone string, sent *tg.AuthSentCode, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.phone, m.codeHash = phone, sent.PhoneCodeHash
+	m.codeChannel, m.codeLength, m.canCall = describeSentCode(sent)
+	m.codeBeginning = ""
+	switch kind := sent.Type.(type) {
+	case *tg.AuthSentCodeTypeSMSWord:
+		m.codeBeginning, _ = kind.GetBeginning()
+	case *tg.AuthSentCodeTypeSMSPhrase:
+		m.codeBeginning, _ = kind.GetBeginning()
+	}
+	m.resendAt = time.Time{}
+	if seconds, ok := sent.GetTimeout(); ok && seconds > 0 {
+		m.resendAt = now.Add(time.Duration(seconds) * time.Second)
+	}
+}
+
 // describeSentCode says where the code went and whether a call is on offer.
 func describeSentCode(sent *tg.AuthSentCode) (channel string, length int, canCall bool) {
 	switch v := sent.Type.(type) {
@@ -1225,6 +1263,10 @@ func describeSentCode(sent *tg.AuthSentCode) (channel string, length int, canCal
 		channel, length = "app", v.Length
 	case *tg.AuthSentCodeTypeSMS:
 		channel, length = "sms", v.Length
+	case *tg.AuthSentCodeTypeSMSWord:
+		channel = "word"
+	case *tg.AuthSentCodeTypeSMSPhrase:
+		channel = "phrase"
 	case *tg.AuthSentCodeTypeCall:
 		channel, length = "call", v.Length
 	case *tg.AuthSentCodeTypeFlashCall:
@@ -1253,14 +1295,19 @@ func (m *Manager) ResendCode(ctx context.Context) error {
 }
 
 func (m *Manager) resendCode(ctx context.Context) error {
-	if m.client == nil {
-		return errors.New("not connected to Telegram yet, try again in a moment")
-	}
 	m.mu.Lock()
 	phone, hash := m.phone, m.codeHash
+	pending := m.state == StateNeedCode && phone != "" && hash != ""
+	wait := time.Now().Before(m.resendAt)
 	m.mu.Unlock()
-	if phone == "" || hash == "" {
+	if !pending {
 		return errors.New("request a login code first")
+	}
+	if wait {
+		return errors.New("wait before requesting another login code")
+	}
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
 	if err := m.waitConnected(ctx); err != nil {
 		return err
@@ -1269,17 +1316,17 @@ func (m *Manager) resendCode(ctx context.Context) error {
 	if err != nil {
 		return humanError(err)
 	}
-	if v, ok := sent.(*tg.AuthSentCode); ok {
-		channel, length, canCall := describeSentCode(v)
-		m.mu.Lock()
-		m.codeHash = v.PhoneCodeHash
-		m.codeChannel = channel
-		m.codeLength = length
-		m.canCall = canCall
-		m.mu.Unlock()
+	switch v := sent.(type) {
+	case *tg.AuthSentCode:
+		m.rememberCode(phone, v, time.Now())
 		m.setState(StateNeedCode, "")
+		return nil
+	case *tg.AuthSentCodeSuccess:
+		if authz, ok := v.Authorization.(*tg.AuthAuthorization); ok {
+			return m.finishLogin(ctx, authz)
+		}
 	}
-	return nil
+	return errors.New("unexpected login code response")
 }
 
 // RequestCallCode asks for the code by phone call. Telegram only offers that
@@ -1295,14 +1342,7 @@ func (m *Manager) RequestCallCode(ctx context.Context) error {
 	if !canCall {
 		return errors.New("Telegram has not offered a phone call for this login")
 	}
-	if err := m.resendCode(ctx); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	m.codeChannel = "call"
-	m.mu.Unlock()
-	m.setState(StateNeedCode, "")
-	return nil
+	return m.resendCode(ctx)
 }
 
 // loadPasswordHint fetches the hint the account owner set for the two-step
@@ -1369,6 +1409,8 @@ func (m *Manager) LeavePasswordStep() (Status, bool) {
 	}
 	m.phone, m.codeHash, m.codeChannel, m.passwordHint = "", "", "", ""
 	m.codeLength, m.canCall = 0, false
+	m.codeBeginning = ""
+	m.resendAt = time.Time{}
 	m.state, m.err = StateNeedPhone, ""
 	status := m.statusLocked()
 	m.mu.Unlock()

@@ -53,11 +53,12 @@ const { A, B } = require('./fixture-accounts-ids');
     // Read before the reload: the call log belongs to the document that is
     // being replaced, and the new one starts with an empty log.
     const selectCalls = await page.evaluate(() =>
-      window.fixtureCalls.filter((call) => call.path === '/api/accounts/select').map((call) => call.body));
+      window.fixtureCalls.filter((call) => call.path === '/api/accounts/select'));
     assert.equal(selectCalls.length, 1, 'the switch was requested once');
     assert.equal(await page.evaluate(() => window.fixtureHolds[2]?.pending || 0), 1,
       'the switch answer was held, not delivered, while the first account\'s reply settled');
-    assert.deepEqual(selectCalls[0], { id: B.profile }, 'the switch named the second account');
+    assert.equal(selectCalls[0].scope, A.scope, 'the switch used the outgoing session');
+    assert.deepEqual(selectCalls[0].body, { id: B.profile }, 'the switch named the second account');
 
     // Releasing the first account's reply while the switch is pending must not
     // publish into the document that is on its way out.
@@ -99,6 +100,22 @@ const { A, B } = require('./fixture-accounts-ids');
     assert.equal(await page.$eval('.msg .body', (el) => el.textContent),
       'Second Account user:7 #1',
       'the second account shows its own message for the same peer and message id');
+    // Using a profile ID in place of the live scope must be detectable.
+    assert.notEqual(B.profile, B.scope, 'the fixture needs independent profile and session IDs');
+    const messageScopes = await page.evaluate(() => window.fixtureCalls
+      .filter(call => call.path.startsWith('/api/messages?'))
+      .map(call => call.scope));
+    assert.ok(messageScopes.length > 0, 'the new document requested messages');
+    assert.deepEqual([...new Set(messageScopes)], [B.scope],
+      'each message request used the scope returned by the second bootstrap');
+
+    for (const scope of ['', A.scope]) {
+      const status = await page.evaluate(({ id, scope }) =>
+        bridge.request('/api/accounts/select', 'POST', { id }, null, 3000, scope)
+          .then(() => 200, err => err.status), { id: A.profile, scope });
+      assert.equal(status, 409, 'an absent or retired session cannot switch profiles');
+      assert.equal(await page.evaluate(() => sessionStorage.fixtureActive), B.profile);
+    }
 
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('Two accounts: a reply held across the switch is not published, the document is replaced, and each account keeps its own rows for the same ids.');

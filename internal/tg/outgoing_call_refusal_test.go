@@ -27,10 +27,10 @@ func TestRelayRefusalFromRealOutgoingPath(t *testing.T) {
 		t.Fatal("bad fixture prime")
 	}
 	gb := new(big.Int).Exp(big.NewInt(2), new(big.Int).Lsh(big.NewInt(1), 2040), prime).FillBytes(make([]byte, 256))
-	// An owned negative endpoint: a port this test bound and released, so the
-	// allocation cannot succeed. Nothing here assumes a port on the machine is
-	// unoccupied, and nothing outside the test can be listening on it.
-	negative := closedUDPPort(t)
+	// An owned negative endpoint: a loopback UDP socket this test binds and
+	// keeps for the whole case, so nothing else can take the port while it runs
+	// and nothing ever answers an allocation on it.
+	negative := negativeTURNEndpoint(t)
 	for _, tc := range []struct {
 		name      string
 		endpoints []tg.PhoneConnectionClass
@@ -58,12 +58,14 @@ func TestRelayRefusalFromRealOutgoingPath(t *testing.T) {
 		{
 			// A configurable entry whose allocation cannot be made: Request
 			// succeeds, gathering completes with no relay candidate, and the
-			// counts have to survive from the confirmed offer to the window.
+			// counts have to survive from the confirmed offer to the window. The
+			// socket never answers, so the gather ends by timing out rather than
+			// by a refusal, which is why this case gets the longer deadline.
 			name:      "configurable but gathering finds no candidate",
 			endpoints: []tg.PhoneConnectionClass{&tg.PhoneConnectionWebrtc{Turn: true, IP: "127.0.0.1", Port: negative, Username: "u", Password: "p"}},
 			turn:      "1",
 			usable:    "1",
-			wait:      8 * time.Second,
+			wait:      15 * time.Second,
 			waitMsg:   "gathering did not terminate within the test deadline, so the counts never reached the window",
 		},
 	} {
@@ -179,18 +181,17 @@ func TestRelayRefusalFromRealOutgoingPath(t *testing.T) {
 	}
 }
 
-// closedUDPPort binds a loopback port and releases it, so a fixture can point at
-// an address that is certainly not a TURN server without assuming anything about
-// the machine it runs on.
-func closedUDPPort(t *testing.T) int {
+// negativeTURNEndpoint binds a loopback UDP socket and holds it for the whole
+// test, through the worker join and its cleanup. The endpoint the fixture offers
+// is therefore one this test owns and keeps: no other process can bind the port
+// while the case runs, and nothing on it ever answers an allocation. Releasing
+// the socket afterwards is the cleanup's job, not the helper's.
+func negativeTURNEndpoint(t *testing.T) int {
 	t.Helper()
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := conn.LocalAddr().(*net.UDPAddr).Port
-	if err := conn.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return port
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn.LocalAddr().(*net.UDPAddr).Port
 }

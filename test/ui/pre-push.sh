@@ -112,7 +112,13 @@ fi
 # 5. Settings under Arabic, at both widths.
 if [ "${SKIP_SETTINGS_LAYOUT-}" != "1" ]; then
   chrome=${CHROME_PATH:-/usr/bin/google-chrome}
-  if [ -x "$chrome" ] && [ -f test/ui/stub.py ]; then
+  if [ ! -f "$chrome" ] || [ ! -x "$chrome" ]; then
+    note "Set CHROME_PATH to an executable Chrome browser to run the Settings-in-Arabic check"
+    fail=1
+  elif [ ! -f test/ui/stub.py ]; then
+    note "The Settings-in-Arabic check requires test/ui/stub.py"
+    fail=1
+  else
     port=${PRE_PUSH_PORT:-8999}
     ready=$(mktemp)
     rm -f "$ready"
@@ -135,8 +141,6 @@ if [ "${SKIP_SETTINGS_LAYOUT-}" != "1" ]; then
     kill "$stub" 2>/dev/null || true
     wait "$stub" 2>/dev/null || true
     rm -f "$ready"
-  else
-    note "no browser found, so the Settings-in-Arabic check did not run"
   fi
 fi
 

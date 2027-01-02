@@ -20438,9 +20438,11 @@ function setSettingsTabAvailable(tab, available) {
 // conditional control within that panel is not a usable result.
 let settingsControlMatches = [];
 function settingsSearchText(value) {
-  // Search Arabic labels with or without vowel marks, shadda, superscript alef or tatweel.
-  // Keep letters (including hamza), other scripts and the displayed label intact.
-  return String(value || '').normalize('NFKC').replace(/[\u0640\u064b-\u0652\u0670]/g, '')
+  // Search Arabic labels with or without their marks: tatweel, the vowel marks and
+  // shadda, superscript alef, and the maddah and hamza marks above and below. What
+  // is stripped is the mark, never the letter it sat on, so hamza as a letter of
+  // its own (آ أ إ ء) still tells two words apart.
+  return String(value || '').normalize('NFKC').replace(/[\u0640\u064b-\u0655\u0670]/g, '')
     .toLowerCase().trim().replace(/\s+/g, ' ');
 }
 

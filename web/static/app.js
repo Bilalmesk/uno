@@ -12100,6 +12100,7 @@ async function playMedia(btn) {
     btn.replaceWith(ui.row);
     if (focused) ui.toggle.focus({ preventScroll: true });
     player.src = src;
+    rememberPlayback(peer, id, player, src);
   } catch (_) {
     failed();
   } finally {
@@ -12133,6 +12134,46 @@ function audioWaveBars(peaks) {
 function waveSpan(peaks, played) {
   const bars = Array.isArray(peaks) && peaks.length ? audioWaveBars(peaks) : '';
   return `<span class="wave${bars ? '' : ' is-empty'}${played ? ' wave-played' : ''}"${bars ? '' : ' data-wave="pending"'} aria-hidden="true">${bars}</span>`;
+}
+
+// What is playing, and where it had got to. The player itself is DOM: a rebuild of
+// #messages writes box.innerHTML and takes the <audio> with it, which used to stop
+// the sound and hand the row back its play button. So the position and the source
+// live here, keyed by the message they belong to, and the render path puts the
+// player back where it was.
+function rememberPlayback(peer, id, player, src) {
+  if (!state.playback) state.playback = new Map();
+  const key = `${peer}:${id}`;
+  const remember = () => {
+    if (player.ended) { state.playback.delete(key); return; }
+    state.playback.set(key, { peer, id, src, time: player.currentTime || 0, playing: !player.paused });
+  };
+  for (const name of ['timeupdate', 'play', 'pause', 'seeked', 'ended']) player.addEventListener(name, remember);
+  remember();
+  return key;
+}
+
+// restorePlayback rebuilds the player for every message that was playing or paused
+// where the rebuild found it, and remembers the new player so a later rebuild finds
+// it again. Entries are per message and per peer: this does not stop one note when
+// another starts, which is how the app already behaved before the rebuild case.
+function restorePlayback(box) {
+  if (!state.playback || !state.playback.size) return;
+  for (const entry of [...state.playback.values()]) {
+    if (entry.peer !== state.active) continue;
+    const row = box.querySelector(`.msg[data-id="${entry.id}"]`);
+    if (!row) continue;
+    const btn = row.querySelector('.play:not(.video)');
+    // Already a player on the row: the rebuild did not take it, so nothing to do.
+    if (!btn || btn.dataset.busy) continue;
+    const ui = audioPlayer(btn, audioScrubLabel(btn));
+    btn.replaceWith(ui.row);
+    ui.player.src = entry.src;
+    const seek = () => { try { ui.player.currentTime = entry.time || 0; } catch (_) { /* nothing to seek */ } };
+    ui.player.addEventListener('loadedmetadata', seek, { once: true });
+    if (entry.playing) ui.player.addEventListener('canplay', () => { ui.player.play().catch(() => {}); }, { once: true });
+    rememberPlayback(entry.peer, entry.id, ui.player, entry.src);
+  }
 }
 
 /* The player that replaces the card's play control. It is one component: the
@@ -15661,6 +15702,9 @@ function renderMessages(forceFrom) {
   // A window that opened on a failure screen has no list to measure, so the way
   // out is decided here as well as on scroll.
   paintJumpVisibility();
+  // A player the rebuild took off the page is put back where it was, at the
+  // position it had reached, and resumes if it was playing.
+  restorePlayback(box);
   // The waves that are not known yet are asked for after the paint, never before.
   queueVoiceWaves();
   queueQuoteSources();

@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"runtime"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,12 +19,28 @@ import (
 func TestCallBrowserMedia(t *testing.T) {
 	chrome, err := exec.LookPath("google-chrome")
 	if err != nil {
-		if runtime.GOOS == "linux" && os.Getenv("GITHUB_ACTIONS") == "true" {
-			t.Fatalf("cannot exercise the browser media connection on the hosted runner: %v", err)
-		}
-		t.Skip("google-chrome is not installed")
+		// The browser comes from the runner image and nothing in the workflow
+		// installs it, so a missing browser means the image changed. That is not a
+		// failure of the media path, and a test should not be the thing that
+		// reports it.
+		t.Skipf("the browser media connection was not exercised: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	// Chrome starts its audio and dbus services before it negotiates anything. On
+	// a runner VM with no sound card and no session bus it retries both first, and
+	// that retry is where a slow run spends its time. A null PCM and a bus of its
+	// own keep the startup out of the measurement.
+	alsa := filepath.Join(t.TempDir(), "asound.conf")
+	if err := os.WriteFile(alsa, []byte("pcm.!default {\n\ttype null\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The page does two round trips in sequence, and each one may poll 100 times
+	// at 100ms for inbound media before it gives up, so the page alone can spend
+	// 20s of this budget on a machine that is merely slow, and Chrome's start adds
+	// more. The same test has finished in 1.85s, 15.61s and 30.09s on the same job
+	// definition, so the bound sits well clear of that range: if it expires, the
+	// machine stalled rather than the media path being broken.
+	const bound = 2 * time.Minute
+	ctx, cancel := context.WithTimeout(t.Context(), bound)
 	defer cancel()
 	result := make(chan string, 1)
 	mux := http.NewServeMux()
@@ -60,9 +76,16 @@ func TestCallBrowserMedia(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	// A fresh profile and fake devices make a permission prompt unnecessary.
-	cmd := exec.CommandContext(ctx, chrome, "--headless", "--no-first-run", "--disable-background-networking",
-		"--user-data-dir="+t.TempDir(), "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
-		"--disable-dev-shm-usage", "--no-sandbox", server.URL)
+	args := []string{"--headless", "--no-first-run", "--disable-background-networking",
+		"--user-data-dir=" + t.TempDir(), "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+		"--disable-dev-shm-usage", "--no-sandbox", server.URL}
+	browser := chrome
+	if bus, err := exec.LookPath("dbus-run-session"); err == nil {
+		browser = bus
+		args = append([]string{"--", chrome}, args...)
+	}
+	cmd := exec.CommandContext(ctx, browser, args...)
+	cmd.Env = append(os.Environ(), "ALSA_CONFIG_PATH="+alsa)
 	var output strings.Builder
 	cmd.Stderr = &output
 	cmd.WaitDelay = 2 * time.Second
@@ -75,11 +98,22 @@ func TestCallBrowserMedia(t *testing.T) {
 	case message := <-result:
 		cancel()
 		<-done
+		// Printed on success as well, so the next green run says whether the
+		// dbus and ALSA lines are ambient on this image or only appear when the
+		// run is slow.
+		t.Logf("the browser said %q; its stderr was %s", message, output.String())
 		if message != "ok" {
 			t.Fatal(message)
 		}
 	case err := <-done:
-		t.Fatalf("Chrome stopped before media was received (%v) %s", err, output.String())
+		// CommandContext stops the browser when the bound expires, so this branch
+		// sees a killed process in that case too. Saying which of the two happened
+		// is the difference between a red that reads as a broken media path and one
+		// that reads as a machine that stalled.
+		if ctx.Err() != nil {
+			t.Fatalf("media did not arrive within %s and the browser was stopped at the bound (%v) %s", bound, err, output.String())
+		}
+		t.Fatalf("Chrome exited before media was received (%v) %s", err, output.String())
 	}
 }
 

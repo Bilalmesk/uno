@@ -3,6 +3,7 @@ package tg
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -381,5 +382,22 @@ func TestCallMediaRoundTrip(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRelayRefusalEventCounts(t *testing.T) {
+	c := &outgoingCall{id: "fixture", hub: NewHub()}
+	events, unsubscribe := c.hub.Subscribe()
+	defer unsubscribe()
+	c.relayRefused(3, 1, 2)
+	c.report("relay")
+	select {
+	case event := <-events:
+		want := map[string]string{"id": "fixture", "phase": "relay", "turn": "3", "usable": "1", "reflectors": "2"}
+		if event.Type != "outgoing_call" || !reflect.DeepEqual(event.Data, want) {
+			t.Errorf("unexpected refusal event: %+v", event)
+		}
+	default:
+		t.Fatal("missing refusal event")
 	}
 }

@@ -1,6 +1,10 @@
 package tmdb
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -147,5 +151,68 @@ func TestSimilarityIsTheRatioTheScriptsUse(t *testing.T) {
 	partial := Similarity("breakingbad", "breakingbad2")
 	if !(partial > 0.9 && partial < 1) {
 		t.Fatalf("near-identical scored %v, want just under 1", partial)
+	}
+}
+
+type detailsTrackedBody struct {
+	io.Reader
+	closes int
+}
+
+func (b *detailsTrackedBody) Close() error {
+	b.closes++
+	return nil
+}
+
+type detailsTransportFunc func(*http.Request) (*http.Response, error)
+
+func (f detailsTransportFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+// A successful HTTP response belongs to Details, even when decoding fails.
+// Track Close directly rather than inferring ownership from a server socket.
+func TestDetailsClosesResponseBody(t *testing.T) {
+	const token = "header.payload.signature" // Synthetic; no actual network.
+	for _, tc := range []struct {
+		name    string
+		payload string
+		wantErr error
+	}{
+		{"valid", `{"title":"Example title","translations":{"translations":[{"iso_639_1":"ar","data":{"title":"عنوان المثال"}}]}}`, nil},
+		{"malformed", `{"title":!}`, ErrUnavailable},
+		{"truncated", `{"title":"unfinished`, ErrUnavailable},
+		{"limit truncated", `{"title":"` + strings.Repeat("a", 1<<20) + `"}`, ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := &detailsTrackedBody{Reader: strings.NewReader(tc.payload)}
+			calls := 0
+			c := New()
+			c.http.Transport = detailsTransportFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if r.Method != http.MethodGet || r.URL.Path != "/3/movie/42" ||
+					r.URL.Query().Get("language") != "ar" ||
+					r.URL.Query().Get("append_to_response") != "alternative_titles,translations" ||
+					r.Header.Get("Authorization") != "Bearer "+token {
+					t.Error("unexpected synthetic details request")
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body, Request: r}, nil
+			})
+			got, err := c.Details(context.Background(), token, "movie", 42, "ar")
+			if err != tc.wantErr {
+				t.Errorf("Details error = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantErr == nil && (got.ID != 42 || got.Kind != "movie" ||
+				got.Title != "Example title" || got.Local != "عنوان المثال" ||
+				len(got.Spelled) != 2) {
+				t.Errorf("Details returned unexpected names: %+v", got)
+			}
+			if tc.wantErr != nil && (got.ID != 0 || got.Title != "" || len(got.Spelled) != 0) {
+				t.Errorf("failed Details returned partial names: %+v", got)
+			}
+			if calls != 1 || body.closes != 1 {
+				t.Errorf("transport calls = %d, body closes = %d; want 1 each", calls, body.closes)
+			}
+		})
 	}
 }

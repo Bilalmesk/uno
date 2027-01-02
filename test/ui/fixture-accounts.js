@@ -70,11 +70,11 @@ async function install(page) {
           profiles: [{ id: 'primary', label: 'First Account' }, { id: ids.secondProfile, label: 'Second Account' }],
         });
       }
+      if (view !== scope()) return reply(409, { error: 'stale profile' });
       if (path === '/api/accounts/select') {
         const next = req.body.id;
         return reply(200, { reload: true }, view, () => { sessionStorage.fixtureActive = next; });
       }
-      if (view !== scope()) return reply(409, { error: 'stale profile' });
       if (path === '/api/state') {
         return reply(200, {
           state: 'ready', configured: true, device_name: 'Fixture desktop',

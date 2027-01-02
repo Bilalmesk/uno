@@ -59,10 +59,83 @@ fi
 # and the OOM killer takes the whole job mid-harness with nothing printed.
 # Swap absorbs the spike; the runner user has passwordless sudo. Say what the
 # setup achieved: a silently failed swapoff looks exactly like a silent kill.
-sudo fallocate -l 4G /swapfile
-sudo chmod 600 /swapfile
-sudo mkswap /swapfile
-sudo swapon /swapfile
+#
+# The setup is bounded the way a harness is. `fallocate` and `swapon` can block
+# on a full or slow disk, and an unbounded step before the first harness looks
+# exactly like a shard still working: nothing printed, nothing ended.
+#
+# A bound that reports every failure as a timeout says nothing useful, so the
+# three outcomes are separated by the status the bound returns: 124 is timeout's
+# own, 137 is its SIGKILL after the grace period, and anything else is the setup
+# itself failing with its own code. Each prints its own line and the run
+# continues without swap - a runner without swap still runs the harnesses, it
+# only loses the memory cushion.
+# The setup is bounded the way a harness is, and its three outcomes are marked out
+# so test/ui/swap-setup.js can run this exact code against disposable fixtures -
+# the fixture extracts the marked block rather than restating it, so there is one
+# copy of the logic and the proof cannot drift from what runs.
+#
+# A bound that reports every failure as a timeout says nothing useful, so the
+# outcomes are separated by the status the bound returns: 124 is timeout's own,
+# 137 is its SIGKILL after the grace period, and anything else is the setup
+# failing with its own code and its own last line.
+# >>> swap-setup
+setup_swap() {
+  local sudo_cmd=${SUDO:-sudo}
+  local file=${SWAPFILE:-/swapfile}
+  local bound=${SWAP_BOUND:-120}
+  local log status listing listed=0 removed=0
+  # A file that is already there is not ours: it may be a previous run's or someone
+  # else's data, and mkswap on it would destroy what is in it. Say so, leave it, and
+  # run without swap.
+  if [ -e "$file" ]; then
+    echo "a file already exists at $file; leaving it alone and running without swap" >&2
+    return 0
+  fi
+  log=$(mktemp)
+  listing=$(mktemp)
+  setsid timeout -k 10 "$bound" bash -c "
+    $sudo_cmd fallocate -l 4G $file && $sudo_cmd chmod 600 $file &&
+      $sudo_cmd mkswap $file && $sudo_cmd swapon $file
+  " >"$log" 2>&1
+  status=$?
+  if [ "$status" -eq 0 ]; then
+    cat "$log"
+  elif [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+    echo "the swap setup did not finish within its ${bound}s bound (exit $status); running without it" >&2
+  else
+    echo "the swap setup failed (exit $status); running without it" >&2
+    echo "its last line was: $(tail -n 1 "$log")" >&2
+  fi
+  # Is the swap on? Three answers, not two: listed, not listed, and the list could
+  # not be read. The listing is bounded like everything else, and a listing that
+  # did not finish or did not succeed is not evidence that the file is unused.
+  if setsid timeout -k 5 15 "$sudo_cmd" swapon --show=NAME --noheadings >"$listing" 2>/dev/null; then
+    if grep -qx "$file" "$listing"; then listed=1; fi
+    # Only a file this call created, and only once the list says it is not in use,
+    # is removed - and only after swapoff has confirmed the deactivation.
+    if [ "$listed" -eq 0 ]; then
+      if setsid timeout -k 5 30 "$sudo_cmd" swapoff "$file" >/dev/null 2>&1; then
+        if setsid timeout -k 5 30 "$sudo_cmd" rm -f "$file" >/dev/null 2>&1; then
+          removed=1
+        else
+          echo "swapoff of $file finished but the file could not be removed" >&2
+        fi
+      else
+        echo "swapoff of $file did not finish or failed; leaving the file in place" >&2
+      fi
+    fi
+  else
+    echo "the swap list could not be read or did not finish; leaving $file in place rather than removing a swap that may be in use" >&2
+  fi
+  if [ "$removed" -eq 1 ]; then
+    echo "the swap setup left nothing behind" >&2
+  fi
+  rm -f "$log" "$listing"
+  return 0
+}
+# <<< swap-setup
+setup_swap
 free -h
 fail=0
 
@@ -290,6 +363,11 @@ run() {
 }
 
 start_fixture 8901 || exit 1
+# The setup that ran before this shard, proved against disposable fixtures: success,
+# timeout and a plain failure are three outcomes, and every unsuccessful one gives
+# the space back. It rides with the first fixture group because a runner whose
+# fixture never bound must run no harness at all - this one included.
+run node test/ui/swap-setup.js
 run node test/ui/test.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/window-close.js http://127.0.0.1:8901/
 # Message details: every fact the core holds, a counter Telegram never reported

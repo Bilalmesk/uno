@@ -37,6 +37,11 @@ if STALL_MODE:
 # generate, and the seed that makes the run repeatable. See long_chat().
 LONG_CHAT_N = int(os.environ.get("LONG_CHAT", "10000"))
 LONG_CHAT_SEED = int(os.environ.get("LONG_CHAT_SEED", "1"))
+# A history small enough to reach its oldest row while the link is held, which
+# the 10,000-row fixture is not: 200 held pages is a minute and a half of a
+# harness doing nothing but waiting. Same generator, same paging, smaller size.
+SMALL_CHAT_N = int(os.environ.get("SMALL_CHAT", "120"))
+SMALL_CHAT_SEED = int(os.environ.get("SMALL_CHAT_SEED", "1"))
 
 # premium is the account's own Telegram Premium flag, not Uno's local look.
 # /test/self-premium flips it so a harness can watch the same page both ways.
@@ -278,7 +283,12 @@ def long_chat(n, seed=1, peer_key="user:1"):
     return rows
 
 
-LONG = long_chat(LONG_CHAT_N, LONG_CHAT_SEED) if MODE == 'app-long' else []
+if MODE == 'app-long':
+    LONG = long_chat(LONG_CHAT_N, LONG_CHAT_SEED)
+elif MODE == 'app-small':
+    LONG = long_chat(SMALL_CHAT_N, SMALL_CHAT_SEED)
+else:
+    LONG = []
 
 # The quote jump's fixture: a long history served in pages, a reply whose
 # original sits two pages back, and a reply whose original does not exist at all.
@@ -1012,7 +1022,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-unread': STATE_READY, 'app-pinned': STATE_READY, 'app-saved': STATE_READY,
              'app-comments': STATE_READY, 'app-pins': STATE_READY, 'app-pins-paged': STATE_READY,
              'app-forum': STATE_READY,
-             'app-long': STATE_READY,
+             'app-long': STATE_READY, 'app-small': STATE_READY,
              'app-shape': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
@@ -1052,7 +1062,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                     profile["member_count"] = count
             return self._json(profile)
         if p == '/api/dialogs':
-            if MODE == 'app-long':
+            if MODE in ('app-long', 'app-small'):
                 # One chat, its newest message on top, and the count the long
                 # fixture was asked for. The last row is built from the newest
                 # generated message so the preview and the window agree.
@@ -1169,6 +1179,18 @@ class H(http.server.SimpleHTTPRequestHandler):
                 })
             return self._json({"dialogs": dialogs})
         if p == '/api/messages':
+            # A core that answers slowly, for the harnesses that measure what a
+            # person sees while a page is in flight. Only the live page is held:
+            # the cached read is the core's own SQLite and answers immediately,
+            # which is the split the real core has (server.go reads the store,
+            # then asks Telegram). Set with POST /test/messages-delay.
+            live_delay = STATS.get('messages_delay_ms', 0)
+            if live_delay and 'cached=1' not in self.path:
+                _sleep(float(live_delay) / 1000.0)
+                # Counted after the sleep, not before it. A mutant that keeps the
+                # counter and drops the sleep would otherwise pass the harness's
+                # check, and the harness would go on calling the link slow.
+                STATS['messages_delay_holds'] = STATS.get('messages_delay_holds', 0) + 1
             with WINDOW_HOLD_LOCK:
                 hold = WINDOW_HOLD_NEXT["armed"]
                 WINDOW_HOLD_NEXT["armed"] = False
@@ -1212,7 +1234,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             asked = (parse_qs(urlparse(self.path).query).get('peer') or [''])[0]
             if asked == 'user:%d' % SELF["id"]:
                 msgs = [dict(SAVED_MESSAGE)]
-            if MODE == 'app-long':
+            if MODE in ('app-long', 'app-small'):
                 # Pages of 50 walked backwards by id, oldest first in the reply
                 # and a cursor, exactly as the core answers, so the page's own
                 # paging is exercised rather than a single dump.
@@ -1791,6 +1813,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if p == '/test/messages-delay':
+            # The knob, and how many live pages it has actually held. A case
+            # asserts on the hold rather than on its own intention to hold.
+            return self._json({"ms": STATS.get('messages_delay_ms', 0),
+                               "holds": STATS.get('messages_delay_holds', 0)})
         if p == '/api/avatar':
             self.send_response(404); self.end_headers(); return
         if p == '/api/avatar-b64':
@@ -1815,6 +1842,29 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = json.loads(raw or b'{}')
             STATS['state_delay_ms'] = int(body.get('ms') or 0)
             return self._json({"ms": STATS['state_delay_ms']})
+        if route == '/test/messages-delay':
+            # How long the live history page is held. A harness that measures
+            # paging on a slow link sets this and clears it afterwards; the
+            # cached read is never held, so the page's own cache-first paint is
+            # unchanged and the delay models the network alone. The answer says
+            # what was set and how many live pages the knob has held since it was
+            # last set, so a case can fail loudly rather than carry on.
+            try:
+                body = json.loads(raw or b'{}')
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                self.send_response(400); self.end_headers(); return
+            try:
+                ms = int(body.get('ms') or 0)
+            except (TypeError, ValueError):
+                self.send_response(400); self.end_headers(); return
+            if ms < 0 or ms > 60000:
+                self.send_response(400); self.end_headers(); return
+            STATS['messages_delay_ms'] = ms
+            if ms:
+                STATS['messages_delay_holds'] = 0
+            return self._json({"ms": ms, "holds": STATS.get('messages_delay_holds', 0)})
         if route == '/test/fail-window':
             body = json.loads(raw or b'{}')
             STATS['window_fail_until'] = time.time() + float(body.get('seconds') or 0)

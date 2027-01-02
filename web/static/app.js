@@ -28353,7 +28353,10 @@ function bindApp() {
     const delta = lastHistoryLoad === state.chatLoad ? box.scrollTop - lastHistoryTop : 0;
     lastHistoryLoad = state.chatLoad;
     lastHistoryTop = box.scrollTop;
-    if (box.scrollTop < (!state.memFrom && delta < 0 ? lead : HISTORY_EDGE)) loadOlder();
+    // Restoring the anchor after a short prepend increases scrollTop.
+    // Compact rows can still be inside HISTORY_EDGE at that point. Don't
+    // treat that correction as a second request for older messages.
+    if (delta <= 0 && box.scrollTop < (!state.memFrom && delta < 0 ? lead : HISTORY_EDGE)) loadOlder();
     // The bottom of the current DOM window is not the end of history.
     // Extend one contiguous page, not the entire remaining memory cache.
     // Trimming the head must not move the reader past unread intermediate rows.

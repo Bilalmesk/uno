@@ -65,7 +65,7 @@ func callUser(p store.Peer, key string, self int64) (tg.InputUser, error) {
 // address. A call Telegram gives no relay endpoint is refused, not dialled
 // directly.
 func newRemoteCallClient(c *outgoingCall) *calls.Client {
-	return calls.NewClient(tg.NewClient(c), calls.Options{Summarize: c.record})
+	return calls.NewClient(tg.NewClient(c), calls.Options{Summarize: c.record, Video: c.video})
 }
 
 // authorizeOutgoingCallLocked is the same account/peer admission for the
@@ -361,13 +361,20 @@ func (m *Manager) onPhoneCall(ctx context.Context, _ tg.Entities, u *tg.UpdatePh
 }
 
 func (m *Manager) onCallSignal(_ context.Context, _ tg.Entities, u *tg.UpdatePhoneCallSignalingData) error {
+	if u == nil || len(u.Data) > calls.MaxInboundSignalBytes {
+		return nil
+	}
 	c := m.activeOutgoing()
 	if c == nil || c.ctx.Err() != nil {
 		return nil
 	}
 	if input := c.input.Load(); input != nil && input.ID == u.PhoneCallID {
+		// An update can share a larger decoder buffer. Queue only the packet
+		// and keep it independent of later reuse of the update.
+		packet := &tg.UpdatePhoneCallSignalingData{PhoneCallID: u.PhoneCallID, Data: make([]byte, len(u.Data))}
+		copy(packet.Data, u.Data)
 		select {
-		case c.signals <- u:
+		case c.signals <- packet:
 		default:
 			c.stop() // Keep the update dispatcher responsive on overflow.
 		}

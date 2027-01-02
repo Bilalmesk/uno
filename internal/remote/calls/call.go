@@ -25,6 +25,7 @@ type Client struct {
 	onIncoming func(*IncomingCall)
 
 	summarize func(Summary)
+	video     bool
 	sumMu     sync.Mutex
 	summary   Summary
 
@@ -55,6 +56,7 @@ func NewClient(api *tg.Client, opts Options) *Client {
 		log:       log.For(opts.Logger),
 		rand:      opts.Random,
 		summarize: opts.Summarize,
+		video:     opts.Video,
 	}
 }
 
@@ -95,6 +97,9 @@ func (c *Client) Handle(ctx context.Context, u *tg.UpdatePhoneCall) error {
 // HandleSignalingData decrypts an incoming signaling packet and feeds it to the
 // active call's media connection, then acknowledges it.
 func (c *Client) HandleSignalingData(ctx context.Context, u *tg.UpdatePhoneCallSignalingData) error {
+	if u == nil || len(u.Data) > MaxInboundSignalBytes {
+		return nil
+	}
 	c.mu.Lock()
 	cl := c.call
 	c.mu.Unlock()
@@ -245,6 +250,7 @@ func (c *Client) Request(ctx context.Context, user tg.InputUserClass) (*Conn, er
 func (c *Client) newCallConn(isCaller bool) *Conn {
 	conn := newConn(isCaller, c.log)
 	conn.note = c.note
+	conn.initialVideo = isCaller && c.video
 	return conn
 }
 

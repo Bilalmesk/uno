@@ -105,6 +105,27 @@ const puppeteer = require('puppeteer-core');
         assert.deepEqual(target, ['user:1', video, true, video, Number(video)]);
         await page.click('#call-mute');
         assert.equal(await page.evaluate(() => captured.at(-1).getAudioTracks()[0].enabled), false);
+        await page.waitForFunction(() => !document.querySelector('#call-mute').disabled);
+        assert.equal(await page.evaluate(() => outgoingCall.microphoneSender.track === null), true);
+        await page.evaluate(() => {
+          const sender = outgoingCall.microphoneSender;
+          const replace = sender.replaceTrack.bind(sender);
+          sender.replaceTrack = track => {
+            sender.replaceTrack = replace;
+            return Promise.reject(new Error('synthetic restore failure'));
+          };
+        });
+        await page.click('#call-mute');
+        await page.waitForFunction(() => !document.querySelector('#call-mute').disabled);
+        assert.equal(await page.evaluate(() => !captured.at(-1).getAudioTracks()[0].enabled && !outgoingCall.microphoneSender.track), true);
+        await page.click('#call-mute');
+        await page.waitForFunction(() => {
+          const track = captured.at(-1).getAudioTracks()[0];
+          return track.enabled && outgoingCall.microphoneSender.track === track;
+        });
+        assert.equal(await page.evaluate(() => captured.length), video ? 2 : 1);
+        await page.click('#call-mute');
+        await page.waitForFunction(() => !outgoingCall.microphoneSender.track);
         if (video) {
           await page.evaluate(() => handleEvent('outgoing_call', {id: dials[0].id, phase: 'ended'}));
           assert.equal(await page.$eval('#outgoing-call', el => el.open), true);
@@ -160,6 +181,13 @@ const puppeteer = require('puppeteer-core');
       await page.waitForFunction(() => captured.at(-1).getTracks().every(t => t.readyState === 'ended'));
       assert.equal(await page.evaluate(() => dials.length), 2, 'late device grant does not dial after account change');
       await page.evaluate(status => handleEvent('state', status), originalStatus);
+      // The switch retired the previous account's conversation, so the header is
+      // back to its list state and the call buttons are hidden until a chat is
+      // open again. Reopen it instead of assuming the old one survived - the old
+      // one must not survive, that is the rule this branch added.
+      await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { timeout: 8000 });
+      await page.click('#chatlist .row[data-peer="user:1"]');
+      await page.waitForSelector('#btn-voice-call', { visible: true, timeout: 8000 });
 
       // The same account can start a new normal attempt after both late
       // grants have been retired; its own fake dial and cleanup still work.
@@ -171,10 +199,22 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.evaluate(() => captured.every(s => s.getTracks().every(t => t.readyState === 'ended'))), true);
 
       await page.click('#btn-voice-call');
+      await page.click('#call-start');
+      await page.waitForFunction(() => dials.length === 4);
+      await page.evaluate(() => {
+        outgoingCall.microphoneSender.replaceTrack = () => Promise.reject(new Error('synthetic detach failure'));
+      });
+      await page.click('#call-mute');
+      await page.waitForSelector('#outgoing-call', { hidden: true });
+      assert.equal(await page.evaluate(() => captured.at(-1).getTracks().every(t => t.readyState === 'ended')), true);
+      await page.evaluate(() => window.refuse());
+      assert.equal(await page.evaluate(() => ends.some(e => e.id === dials.at(-1).id)), true);
+
+      await page.click('#btn-voice-call');
       await page.evaluate(() => { handleEvent('peer_deleted', { peer_key: 'user:1' }); });
       assert.equal(await page.$eval('#outgoing-call', el => el.open), false);
       assert.equal(await page.$eval('#btn-voice-call', el => el.hidden), true);
-      assert.equal(await page.evaluate(() => dials.length), 3);
+      assert.equal(await page.evaluate(() => dials.length), 4);
       assert.deepEqual(errors, []);
       await page.close();
     }

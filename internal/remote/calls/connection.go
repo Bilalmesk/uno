@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -31,7 +32,8 @@ type Conn struct {
 
 	// note records a milestone into the call's summary. Nil on a Conn built
 	// without a Client, such as the loopback harness.
-	note func(func(*Summary))
+	note         func(func(*Summary))
+	initialVideo bool
 
 	// emit sends an encoded JSON signaling message to the peer.
 	emit func(payload []byte)
@@ -57,7 +59,8 @@ type Conn struct {
 	dtlsStarted     bool
 	negotiated      bool
 	channelsCreated bool
-	pendingRemote   []candidateDescription
+	pendingRemote   []*webrtc.ICECandidate
+	remoteRelays    map[string]struct{}
 	iceConnected    bool
 	dtlsConnected   bool
 	firedConnect    bool
@@ -343,6 +346,9 @@ func (c *Conn) handleInitialSetup(data []byte) error {
 	if err := jsonUnmarshal(data, &msg); err != nil {
 		return errors.Wrap(err, "decode InitialSetup")
 	}
+	if !validRemoteSetup(&msg) {
+		return errors.New("invalid remote transport setup")
+	}
 
 	c.mu.Lock()
 	if c.remoteReady {
@@ -401,7 +407,14 @@ func (c *Conn) onDTLSStarted() {
 	c.maybeCreateChannels()
 }
 
+// A Conn accepts a single ICE generation. Limit both pre-setup storage
+// and the number of endpoints handed to the agent after setup.
+const maxRemoteRelays = 64
+
 func (c *Conn) handleCandidates(data []byte) error {
+	if len(data) > 64*1024 {
+		return errors.New("oversized candidate message")
+	}
 	var msg candidatesMessage
 	if err := jsonUnmarshal(data, &msg); err != nil {
 		return errors.Wrap(err, "decode Candidates")
@@ -409,32 +422,34 @@ func (c *Conn) handleCandidates(data []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, ic := range msg.Candidates {
-		if !c.remoteReady {
-			c.pendingRemote = append(c.pendingRemote, ic)
+		if c.firedDisconnect || len(c.remoteRelays) >= maxRemoteRelays {
+			break
+		}
+		cand := remoteRelay(ic.SdpString)
+		if cand == nil {
 			continue
 		}
-		c.addRemoteCandidate(ic)
+		key := net.JoinHostPort(cand.Address, strconv.Itoa(int(cand.Port)))
+		if _, seen := c.remoteRelays[key]; seen {
+			continue
+		}
+		if c.remoteRelays == nil {
+			c.remoteRelays = make(map[string]struct{})
+		}
+		c.remoteRelays[key] = struct{}{}
+		if !c.remoteReady {
+			c.pendingRemote = append(c.pendingRemote, cand)
+			continue
+		}
+		c.addRemoteCandidate(cand)
 	}
 	return nil
 }
 
-// addRemoteCandidate parses and adds an SDP candidate line. Caller holds c.mu.
-func (c *Conn) addRemoteCandidate(ic candidateDescription) {
-	// Telegram advertises relay candidates as "reflector-<id>-<tag>.reflector"
-	// hostnames served by its custom reflector protocol (tgcalls ReflectorPort),
-	// which is not RFC TURN and which pion cannot use. Skip any non-IP candidate
-	// quietly; connectivity then relies on the direct host/srflx candidates.
-	if addr := candidateAddress(ic.SdpString); addr != "" && net.ParseIP(addr) == nil {
-		c.log.Debug(context.Background(), "Skipping non-IP relay (reflector) candidate", log.String("address", addr))
-		return
-	}
-	cand, err := parseCandidate(ic.SdpString)
-	if err != nil {
-		c.log.Debug(context.Background(), "Skip remote candidate", log.Error(err))
-		return
-	}
+// addRemoteCandidate receives validated relay endpoints only. Caller holds c.mu.
+func (c *Conn) addRemoteCandidate(cand *webrtc.ICECandidate) {
 	if err := c.ice.AddRemoteCandidate(cand); err != nil {
-		c.log.Debug(context.Background(), "Add remote candidate", log.Error(err))
+		c.log.Debug(context.Background(), "Could not add remote relay")
 	}
 }
 
@@ -454,6 +469,9 @@ func (c *Conn) handleNegotiate(data []byte) error {
 	var msg negotiateChannelsMessage
 	if err := jsonUnmarshal(data, &msg); err != nil {
 		return errors.Wrap(err, "decode NegotiateChannels")
+	}
+	if !validRemoteChannels(&msg) {
+		return errors.New("invalid remote channels")
 	}
 	c.mu.Lock()
 	if c.negotiated {
@@ -536,9 +554,13 @@ func (c *Conn) recvTrack(kind webrtc.RTPCodecType, ssrc uint32) {
 }
 
 func (c *Conn) sendMediaState() {
+	video := "inactive"
+	if c.initialVideo {
+		video = "active"
+	}
 	c.emitJSON(mediaStateMessage{
 		Type:            typeMediaState,
-		VideoState:      "active",
+		VideoState:      video,
 		ScreencastState: "inactive",
 	})
 }

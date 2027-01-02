@@ -90,10 +90,12 @@ type Status struct {
 	// encrypted with the platform's user-bound key store.
 	ProtectedAtRest bool `json:"protected_at_rest"`
 	// CodeChannel is where Telegram said it sent the login code: "app",
-	// "sms", "call", "flash" or "missed".
-	CodeChannel string `json:"code_channel,omitempty"`
+	// "sms", "word", "phrase", "call", "flash", "missed" or "unknown".
+	CodeChannel   string `json:"code_channel,omitempty"`
+	CodeBeginning string `json:"code_beginning,omitempty"`
 	// CodeLength is how many digits Telegram said the code has, when it says.
-	CodeLength int `json:"code_length,omitempty"`
+	CodeLength int   `json:"code_length,omitempty"`
+	ResendAt   int64 `json:"resend_at,omitempty"` // Unix milliseconds, shared by call and resend.
 	// CanCall reports whether Telegram offered a phone call as the next way to
 	// deliver the code.
 	CanCall bool `json:"can_call,omitempty"`
@@ -156,15 +158,21 @@ func (h *Hub) Publish(ev Event) {
 
 // Manager owns the MTProto client and the login state machine.
 type Manager struct {
-	mediaUse    sync.RWMutex
-	support     diag.ProfileSupport
-	callSupport diag.CallSupport
+	mediaUse         sync.RWMutex
+	mediaAdded       atomic.Int64
+	mediaTrimStarted atomic.Bool
+	mediaTrimming    atomic.Bool
+	support          diag.ProfileSupport
+	callSupport      diag.CallSupport
 
 	// streams holds the media being fetched while they are watched, so a second
 	// request for the same video joins the fetch already running instead of
 	// starting a second one.
 	streamMu sync.Mutex
 	streams  map[string]*MediaStream
+	// paused holds what a closed player left of one media, so the next play of
+	// it does not start from zero. Same lock and key as streams.
+	paused map[string]pausedMedia
 
 	mu    sync.Mutex
 	cfg   config.Config
@@ -178,6 +186,8 @@ type Manager struct {
 	outgoing    *outgoingCall       // guarded by mu
 	channelJoin *channelJoinSession // guarded by mu
 	joinReview  *joinRequestReview  // guarded by mu
+	banReview   *memberBanReview    // guarded by mu
+	adminReview *adminEditReview    // guarded by mu
 
 	// pinSource answers "which message does this chat pin now" for the tests
 	// that drive a pin update without a signed-in session. Nil in a real run,
@@ -274,7 +284,9 @@ type Manager struct {
 	phone           string
 	codeHash        string
 	codeChannel     string
+	codeBeginning   string
 	codeLength      int
+	resendAt        time.Time
 	canCall         bool
 	passwordHint    string
 	lastSyncAt      int64
@@ -342,6 +354,14 @@ type Manager struct {
 	// file reference, without a Telegram client. nil means the connected
 	// client's own downloader.
 	downloadMedia func(tg.InputFileLocationClass) (*downloader.Builder, error)
+
+	// testHookStream holds the windows a test needs to retire a fetch between
+	// the moment it is found and the moment it is used, which is where a
+	// check-then-act would hand a player a stream that is already gone. It is a
+	// field rather than a package variable so one manager's test cannot hold
+	// another manager's window. Nil in production, and every call site is one
+	// nil check.
+	testHookStream func(stage string, s *MediaStream)
 	// refreshVideoPreview renews an expired video still from its source. A test
 	// sets it for the same reason as downloadMedia.
 	refreshVideoPreview func(context.Context, store.Message, MediaInfo) (MediaInfo, error)
@@ -407,14 +427,28 @@ func (m *Manager) SetSharedCredentialRoot(root string) {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.statusLocked()
+}
+
+func (m *Manager) statusLocked() Status {
+	var resendAt int64
+	var beginning string
+	if m.state == StateNeedCode {
+		beginning = m.codeBeginning
+	}
+	if m.state == StateNeedCode && !m.resendAt.IsZero() {
+		resendAt = m.resendAt.UnixMilli()
+	}
 	return Status{
-		State:       m.state,
-		Error:       m.err,
-		ProxyRepair: m.state == StateError && m.err == ErrProxyUnavailable.Error(),
-		Self:        m.self,
-		HasAPIID:    m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		Configured:  m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		DeviceName:  m.cfg.DeviceName,
+		ResendAt:      resendAt,
+		CodeBeginning: beginning,
+		State:         m.state,
+		Error:         m.err,
+		ProxyRepair:   m.state == StateError && m.err == ErrProxyUnavailable.Error(),
+		Self:          m.self,
+		HasAPIID:      m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured:    m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName:    m.cfg.DeviceName,
 		// Voice is on: the destination is bound before the microphone opens, a
 		// note recorded in one chat is never posted into another, and a failed
 		// start releases the device. What that leaves unproven is Telegram's own
@@ -483,6 +517,9 @@ func (m *Manager) setState(s State, errMsg string) {
 	}
 	prev := m.state
 	m.state = s
+	if prev == StateNeedCode && s != StateNeedCode {
+		m.codeBeginning = ""
+	}
 	if s != StateReady && m.outgoing != nil {
 		m.outgoing.stop()
 	}
@@ -748,6 +785,16 @@ type updateApplier interface {
 // to the dispatcher: a live message must never be dropped because the catch-up
 // loop is between connections.
 func (m *Manager) handleRawUpdates(ctx context.Context, update tg.UpdatesClass) error {
+	// Login updates arrive before profile verification. Forward only a wakeup,
+	// never the update itself, and keep the cache guard below in force.
+	if containsLoginUpdate(update) {
+		m.mu.Lock()
+		awaiting := m.state == StateNeedPhone && m.self == nil
+		m.mu.Unlock()
+		if awaiting {
+			m.hub.Publish(Event{Type: "qr_refresh", Data: struct{}{}})
+		}
+	}
 	if m.verifyAccount != nil && !m.profileVerified.Load() {
 		return nil // An as-yet unverified connection must not write this cache.
 	}
@@ -1023,6 +1070,8 @@ func (m *Manager) setSelf(u *tg.User) error {
 	m.profileVerified.Store(true)
 	m.self = self
 	m.joinReview = nil
+	m.banReview = nil
+	m.adminReview = nil
 	m.mu.Unlock()
 	if peer, ok := peerFromUser(u); ok {
 		_ = m.st.UpsertPeer(peer)
@@ -1054,6 +1103,8 @@ func (m *Manager) stop(wait bool) bool {
 	m.vaultScanEpoch++
 	m.pinLookups = nil
 	m.joinReview = nil
+	m.banReview = nil
+	m.adminReview = nil
 	cancel := m.cancel
 	done := m.runDone
 	m.mu.Unlock()
@@ -1110,6 +1161,10 @@ func (m *Manager) waitConnected(ctx context.Context) error {
 
 // SendCode asks Telegram to send a login code to phone.
 func (m *Manager) SendCode(ctx context.Context, phone string) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
@@ -1125,14 +1180,7 @@ func (m *Manager) SendCode(ctx context.Context, phone string) error {
 	}
 	switch v := sent.(type) {
 	case *tg.AuthSentCode:
-		channel, length, canCall := describeSentCode(v)
-		m.mu.Lock()
-		m.phone = phone
-		m.codeHash = v.PhoneCodeHash
-		m.codeChannel = channel
-		m.codeLength = length
-		m.canCall = canCall
-		m.mu.Unlock()
+		m.rememberCode(phone, v, time.Now())
 		m.setState(StateNeedCode, "")
 		return nil
 	case *tg.AuthSentCodeSuccess:
@@ -1147,14 +1195,22 @@ func (m *Manager) SendCode(ctx context.Context, phone string) error {
 
 // SignIn submits the login code.
 func (m *Manager) SignIn(ctx context.Context, code string) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
 	m.mu.Lock()
 	phone, hash := m.phone, m.codeHash
+	beginning := m.codeBeginning
 	m.mu.Unlock()
 	if phone == "" || hash == "" {
 		return errors.New("request a login code first")
+	}
+	if !matchesCodeBeginning(code, beginning) {
+		return errors.New("check the beginning of the login word or phrase")
 	}
 	if err := m.waitConnected(ctx); err != nil {
 		return err
@@ -1176,6 +1232,30 @@ func (m *Manager) SignIn(ctx context.Context, code string) error {
 	return m.finishLogin(ctx, authz)
 }
 
+func matchesCodeBeginning(code, beginning string) bool {
+	return beginning == "" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(code)), strings.ToLower(beginning))
+}
+
+// Keep the deadline with the current challenge. Reloading the page must
+// neither restart the timeout nor permit an earlier resend.
+func (m *Manager) rememberCode(phone string, sent *tg.AuthSentCode, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.phone, m.codeHash = phone, sent.PhoneCodeHash
+	m.codeChannel, m.codeLength, m.canCall = describeSentCode(sent)
+	m.codeBeginning = ""
+	switch kind := sent.Type.(type) {
+	case *tg.AuthSentCodeTypeSMSWord:
+		m.codeBeginning, _ = kind.GetBeginning()
+	case *tg.AuthSentCodeTypeSMSPhrase:
+		m.codeBeginning, _ = kind.GetBeginning()
+	}
+	m.resendAt = time.Time{}
+	if seconds, ok := sent.GetTimeout(); ok && seconds > 0 {
+		m.resendAt = now.Add(time.Duration(seconds) * time.Second)
+	}
+}
+
 // describeSentCode says where the code went and whether a call is on offer.
 func describeSentCode(sent *tg.AuthSentCode) (channel string, length int, canCall bool) {
 	switch v := sent.Type.(type) {
@@ -1183,6 +1263,10 @@ func describeSentCode(sent *tg.AuthSentCode) (channel string, length int, canCal
 		channel, length = "app", v.Length
 	case *tg.AuthSentCodeTypeSMS:
 		channel, length = "sms", v.Length
+	case *tg.AuthSentCodeTypeSMSWord:
+		channel = "word"
+	case *tg.AuthSentCodeTypeSMSPhrase:
+		channel = "phrase"
 	case *tg.AuthSentCodeTypeCall:
 		channel, length = "call", v.Length
 	case *tg.AuthSentCodeTypeFlashCall:
@@ -1203,14 +1287,27 @@ func describeSentCode(sent *tg.AuthSentCode) (channel string, length int, canCal
 // ResendCode asks Telegram to send the login code again. Which channel it uses
 // is Telegram's choice; the result updates what the screen says.
 func (m *Manager) ResendCode(ctx context.Context) error {
-	if m.client == nil {
-		return errors.New("not connected to Telegram yet, try again in a moment")
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
 	}
+	defer m.credentialsMu.Unlock()
+	return m.resendCode(ctx)
+}
+
+func (m *Manager) resendCode(ctx context.Context) error {
 	m.mu.Lock()
 	phone, hash := m.phone, m.codeHash
+	pending := m.state == StateNeedCode && phone != "" && hash != ""
+	wait := time.Now().Before(m.resendAt)
 	m.mu.Unlock()
-	if phone == "" || hash == "" {
+	if !pending {
 		return errors.New("request a login code first")
+	}
+	if wait {
+		return errors.New("wait before requesting another login code")
+	}
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
 	if err := m.waitConnected(ctx); err != nil {
 		return err
@@ -1219,36 +1316,33 @@ func (m *Manager) ResendCode(ctx context.Context) error {
 	if err != nil {
 		return humanError(err)
 	}
-	if v, ok := sent.(*tg.AuthSentCode); ok {
-		channel, length, canCall := describeSentCode(v)
-		m.mu.Lock()
-		m.codeHash = v.PhoneCodeHash
-		m.codeChannel = channel
-		m.codeLength = length
-		m.canCall = canCall
-		m.mu.Unlock()
+	switch v := sent.(type) {
+	case *tg.AuthSentCode:
+		m.rememberCode(phone, v, time.Now())
 		m.setState(StateNeedCode, "")
+		return nil
+	case *tg.AuthSentCodeSuccess:
+		if authz, ok := v.Authorization.(*tg.AuthAuthorization); ok {
+			return m.finishLogin(ctx, authz)
+		}
 	}
-	return nil
+	return errors.New("unexpected login code response")
 }
 
 // RequestCallCode asks for the code by phone call. Telegram only offers that
 // when it said a call was the next option, so the screen only shows it then.
 func (m *Manager) RequestCallCode(ctx context.Context) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	m.mu.Lock()
 	canCall := m.canCall
 	m.mu.Unlock()
 	if !canCall {
 		return errors.New("Telegram has not offered a phone call for this login")
 	}
-	if err := m.ResendCode(ctx); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	m.codeChannel = "call"
-	m.mu.Unlock()
-	m.setState(StateNeedCode, "")
-	return nil
+	return m.resendCode(ctx)
 }
 
 // loadPasswordHint fetches the hint the account owner set for the two-step
@@ -1268,6 +1362,10 @@ func (m *Manager) loadPasswordHint(ctx context.Context) {
 
 // SignUp creates the account for a number Telegram said has none.
 func (m *Manager) SignUp(ctx context.Context, firstName, lastName string) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
@@ -1297,16 +1395,87 @@ func (m *Manager) SignUp(ctx context.Context, firstName, lastName string) error 
 	return m.finishLogin(ctx, authz)
 }
 
+// LeavePasswordStep forgets the pending login locally. Never log out, reset
+// the account, send another code or change the Telegram password here.
+func (m *Manager) LeavePasswordStep() (Status, bool) {
+	if !m.credentialsMu.TryLock() {
+		return Status{}, false
+	}
+	defer m.credentialsMu.Unlock()
+	m.mu.Lock()
+	if m.state != StateNeedPassword || m.self != nil || m.logoutCleanup != 0 || m.runContext == nil || m.runContext.Err() != nil {
+		m.mu.Unlock()
+		return Status{}, false
+	}
+	m.phone, m.codeHash, m.codeChannel, m.passwordHint = "", "", "", ""
+	m.codeLength, m.canCall = 0, false
+	m.codeBeginning = ""
+	m.resendAt = time.Time{}
+	m.state, m.err = StateNeedPhone, ""
+	status := m.statusLocked()
+	m.mu.Unlock()
+	m.hub.Publish(Event{Type: "state", Data: status})
+	return status, true
+}
+
 // SubmitPassword completes a two-factor login.
 func (m *Manager) SubmitPassword(ctx context.Context, password string) error {
+	if password == "" {
+		return errors.New("enter your two-step password")
+	}
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
+	m.mu.Lock()
+	client, run := m.client, m.runContext
+	m.mu.Unlock()
+	current := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return client != nil && run != nil && run.Err() == nil && m.client == client &&
+			m.runContext == run && m.state == StateNeedPassword && m.self == nil && m.logoutCleanup == 0
+	}
+	if !current() {
+		return errors.New("the password request expired, start sign-in again")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(run, cancel)
+	defer stop()
 	if err := m.waitConnected(ctx); err != nil {
 		return err
 	}
-	authz, err := m.client.Auth().Password(ctx, password)
+	authz, err := checkLoginPassword(ctx, current, func() (*tg.AuthAuthorization, error) {
+		return client.Auth().Password(ctx, password)
+	})
 	if err != nil {
-		return humanError(err)
+		return err
 	}
 	return m.finishLogin(ctx, authz)
+}
+
+// gotd obtains a new challenge on every Password invocation. Only an
+// explicitly spent challenge warrants another invocation for this submit.
+func checkLoginPassword(ctx context.Context, current func() bool, check func() (*tg.AuthAuthorization, error)) (*tg.AuthAuthorization, error) {
+	expired := errors.New("the password request expired, start sign-in again")
+	if ctx.Err() != nil || !current() {
+		return nil, expired
+	}
+	result, err := check()
+	if tgerr.Is(err, "SRP_ID_INVALID") && ctx.Err() == nil && current() {
+		result, err = check()
+	}
+	if ctx.Err() != nil || !current() {
+		return nil, expired
+	}
+	if err != nil {
+		return nil, humanError(err)
+	}
+	if result == nil {
+		return nil, expired
+	}
+	return result, nil
 }
 
 func (m *Manager) finishLogin(ctx context.Context, authz *tg.AuthAuthorization) error {
@@ -1382,8 +1551,12 @@ func humanError(err error) error {
 		return &WaitError{D: d}
 	}
 	switch {
-	case tgerr.Is(err, "PASSWORD_HASH_INVALID"):
+	case errors.Is(err, auth.ErrPasswordInvalid), tgerr.Is(err, "PASSWORD_HASH_INVALID"):
 		return errors.New("that password is not correct")
+	case tgerr.Is(err, "SRP_PASSWORD_CHANGED"):
+		return errors.New("the two-step password changed, enter the current password")
+	case tgerr.Is(err, "SRP_ID_INVALID"):
+		return errors.New("the password request expired, start sign-in again")
 	case tgerr.Is(err, "PHONE_CODE_INVALID"):
 		return errors.New("that login code is not correct")
 	case tgerr.Is(err, "PHONE_CODE_EXPIRED"):

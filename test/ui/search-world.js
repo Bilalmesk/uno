@@ -604,6 +604,74 @@ const puppeteer = require('puppeteer-core');
       ...['message', 'wait'].map(q => ['/api/search/everywhere', 'GET', 'a'.repeat(32), q]),
     ]);
     assert.deepEqual([native.directory, native.hit, native.stale, native.wait, native.otherWait], [17, 45, 0, 60, 60]);
+    // Hold real renderer continuations across query replacement. Only the
+    // rate limit crosses that boundary, never rows or another session's wait.
+    for (const scope of ['public', 'everywhere']) {
+      const proof = await desktop.evaluate(async scope => {
+        const directory = scope === 'public';
+        const begin = directory ? beginWorldSearch : beginEverywhereSearch;
+        const run = directory ? runWorldSearch : runEverywhereSearch;
+        const deadline = () => directory ? state.worldWaitUntil : state.everywhereWaitUntil;
+        const pending = [];
+        const realApi = window.api;
+        const now = Date.now;
+        const original = state.status;
+        try {
+          retireRemoteSearch();
+          state.searchScope = scope;
+          Date.now = () => 100000;
+          window.api = (path, ...args) => {
+            if (!path.startsWith('/api/search/')) return realApi(path, ...args);
+            return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+          };
+          const request = q => { begin(q); return run(); };
+          const first = request('one');
+          const second = request('two');
+          const third = request('three');
+          const current = begin('four');
+          pending[0].reject({ status: 429, retryAfter: 30 });
+          await first;
+          pending[1].reject({ status: 429, retryAfter: 5 });
+          await second;
+          pending[2].resolve({ results: [{ id: 9, kind: 'user' }], hits: [{ peer_key: 'user:9', msg_id: 45 }] });
+          await third;
+          const saved = deadline();
+          const retry = run();
+          const attempts = pending.length;
+          pending[3]?.resolve({});
+          await retry;
+          const blocked = { attempts, saved, wait: current.wait, phase: current.phase,
+            rows: (directory ? current.results : current.hits).length };
+          retireRemoteSearch();
+          const old = request('old account');
+          const last = pending.at(-1);
+          handleEvent('state', { ...original, self: { ...original.self, id: 999999 } });
+          handleEvent('state', original);
+          last.reject({ status: 429, retryAfter: 90 });
+          await old;
+          const afterSwitch = deadline();
+          // The account reset closes the palette - it closes every overlay - so
+          // the reader opens it again before searching. Without this the fresh
+          // query is refused by the palette check in the snapshot predicate, and
+          // the case measures a closed palette rather than a search.
+          openSearch();
+          setSearchScope(scope);
+          const before = pending.length;
+          const fresh = request('current account');
+          pending.at(-1).resolve({ hits: [], results: [] });
+          await fresh;
+          return { blocked, afterSwitch, freshRequests: pending.length - before };
+        } finally {
+          Date.now = now;
+          window.api = realApi;
+          retireRemoteSearch();
+        }
+      }, scope);
+      assert.deepEqual(proof, {
+        blocked: { attempts: 3, saved: 130000, wait: 30, phase: 'waiting', rows: 0 },
+        afterSwitch: 0, freshRequests: 1,
+      }, scope + ' keeps the longest same-session wait only');
+    }
     await desktop.close();
     console.log('PASS search world: local typing never asks Telegram, the groups stay apart, ' +
       'a cut list says it was cut, an empty answer says nothing matched, a rate limit shows its number, ' +

@@ -8,9 +8,9 @@ full commit IDs. Paths below are relative to each pinned repository.
 
 ## Current checkpoint
 
-80 reference paths read through EOF. The 93,627 pinned blobs include
+99 reference paths read through EOF. The 93,627 pinned blobs include
 assets and separate copies in forks. 11 root licenses were checked separately
-and 93,536 paths remain unread. Directory entries and submodule pointers
+and 93,517 paths remain unread. Directory entries and submodule pointers
 are outside the blob count. The prior text scan used a narrower inventory.
 
 Each full read was checked against its Git blob. Matching lines in the eight
@@ -24,9 +24,9 @@ and [BLOCKERS.md](BLOCKERS.md) for results and verification limits.
 | TDesktop-x64/tdesktop | `a7dab9ad88` | 7,783 | 4 |
 | AyuGram/AyuGramDesktop | `faba7eebce` | 8,069 | 4 |
 | materialgram/materialgram | `bb524b361d` | 6,619 | 4 |
-| Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 23 |
-| morethanwords/tweb | `1ae8c3d000` | 11,748 | 8 |
-| UnigramDev/Unigram | `89e59151c2` | 3,528 | 16 |
+| Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 31 |
+| morethanwords/tweb | `1ae8c3d000` | 11,748 | 13 |
+| UnigramDev/Unigram | `89e59151c2` | 3,528 | 22 |
 | kotatogram/kotatogram-desktop | `4561e1a33b` | 6,457 | 4 |
 | telegramdesktop/tdesktop | `2955f0e9e3` | 7,936 | 5 |
 | eltavine/SereinGram | `49acf83edf` | 8,531 | 4 |
@@ -64,12 +64,20 @@ Telegram Desktop only, read through EOF in addition to those four paths
 * `src/lib/calls/signaling/messageCodec.ts` lines 1–39
 * `src/lib/calls/signaling/sctpAssociation.ts` lines 1–729
 * `src/lib/calls/sdp/sdpValidation.ts` lines 1–149
+* `src/lib/calls/sdp/sdpModel.ts` lines 1–272
 
 * `src/api/gramjs/methods/calls.ts` lines 1–416
 * `src/api/gramjs/apiBuilders/calls.ts` lines 1–280
 * `src/api/types/calls.ts` lines 1–92
 
 * `src/lib/calls/p2p/peerConnectionHost.ts` lines 1–218
+* `src/lib/calls/p2p/connectionMonitor.ts` lines 1–124
+* `src/lib/calls/p2p/negotiator.ts` lines 1–309
+* `src/lib/calls/p2p/exchangeIds.ts` lines 1–41
+* `src/lib/calls/p2p/messages.ts` lines 1–286
+* `src/lib/calls/p2p/channelTranslator.ts` lines 1–376
+* `src/lib/calls/p2p/mediaController.ts` lines 1–260
+* `src/lib/calls/p2p/p2pCall.ts` lines 1–376
 * `src/components/auth/AuthQrCode.tsx` lines 1–210
 * `src/components/right/management/ManageChatAdministrators.tsx` lines 1–193
 * `src/components/right/management/ManageGroupAdminRights.tsx` lines 1–704
@@ -95,11 +103,22 @@ Telegram Desktop only, read through EOF in addition to those four paths
 * `src/pages/resetForgottenAccount.ts` lines 1–53
 * `src/tests/emailRecoverCard.test.tsx` lines 1–71
 * `src/tests/passwordInputFieldAccessibility.test.ts` lines 1–62
+* `src/pages/cards/AuthCodeCard.tsx` lines 1–633
+* `src/pages/sentCode.ts` lines 1–118
+* `src/components/codeInputField.tsx` lines 1–298
+* `src/pages/cards/EmailSetupCard.tsx` lines 1–44
+* `src/pages/cards/EmailSetupCodeCard.tsx` lines 1–62
 
 ### UnigramDev files read through EOF
 
 * `Telegram/ViewModels/Supergroups/SupergroupBannedViewModel.cs` lines 1–109
 * `Telegram/Views/Supergroups/SupergroupBannedPage.xaml.cs` lines 1–117
+* `Telegram/Views/Supergroups/SupergroupBannedPage.xaml` lines 1–65
+* `Telegram/ViewModels/Supergroups/SupergroupMembersViewModelBase.cs` lines 1–163
+* `Telegram/Collections/SearchMembersAndUsersCollection.cs` lines 1–134
+* `Telegram/ViewModels/Supergroups/SupergroupMembersViewModel.cs` lines 1–198
+* `Telegram/Views/Popups/MemberTagEditPopup.xaml.cs` lines 1–120
+* `Telegram/Views/Popups/MemberTagEditPopup.xaml` lines 1–33
 * `Telegram/Views/Chats/Popups/ChatInviteLinkPopup.xaml.cs` lines 1–378
 * `Telegram/ViewModels/Supergroups/SupergroupChooseMemberViewModel.cs` lines 1–50
 * `Telegram/Views/Supergroups/Popups/SupergroupChooseMemberPopup.xaml.cs` lines 1–211
@@ -117,13 +136,12 @@ Telegram Desktop only, read through EOF in addition to those four paths
 
 ### Next source files
 
-1. Read Unigram `Telegram/Views/Supergroups/SupergroupBannedPage.xaml`
-   from line 1. Compare group and channel search and empty states.
-2. Read Web K `src/pages/cards/AuthCodeCard.tsx` from line 1. Compare
-   code expiry, resend and cancellation with the anonymous fixture.
-
-3. Read Web A `src/lib/calls/sdp/sdpModel.ts` from line 1. Trace ICE and
-   DTLS field validation. Group media still requires authenticated relay allocation.
+1. Read Web K `src/components/emailVerification.tsx` from line 1.
+   Compare email setup and challenge replacement with synthetic responses.
+2. Read Web A `src/components/calls/phone/PhoneCall.tsx` from line 1.
+   Check how remote state and device changes reach the controls.
+3. Read Unigram `Telegram/Views/Supergroups/SupergroupMembersPage.xaml.cs`
+   from line 1 to check who can edit a tag and which roles are eligible.
 
 ## License notes
 

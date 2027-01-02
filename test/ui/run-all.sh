@@ -57,12 +57,58 @@ fi
 
 # Chrome's video decoder can spike past the runner's memory during playback,
 # and the OOM killer takes the whole job mid-harness with nothing printed.
-# Swap absorbs the spike; the runner user has passwordless sudo. Say what the
-# setup achieved: a silently failed swapoff looks exactly like a silent kill.
-sudo fallocate -l 4G /swapfile
-sudo chmod 600 /swapfile
-sudo mkswap /swapfile
-sudo swapon /swapfile
+# Only the disposable hosted runner gets swap. The fixture invokes this same
+# function as an ordinary user with a fake command and a scratch path.
+# >>> swap-setup
+setup_swap() {
+  local file=$1 cmd=$2 bound=$3 output status listing
+  # The production path has a root-owned parent. Refuse existing entries
+  # including dangling symlinks and use noclobber for competing creators.
+  if [ -e "$file" ] || [ -L "$file" ] || ! (umask 077; set -C; : > "$file"); then
+    echo "a file already exists or creation failed at $file; leaving it alone" >&2
+    return 0
+  fi
+  output=$(timeout -k 10 "$bound" bash -c '
+    "$1" fallocate -l 4G "$2" && "$1" chmod 600 "$2" &&
+      "$1" mkswap "$2" && "$1" swapon "$2"
+  ' swap "$cmd" "$file" 2>&1)
+  status=$?
+  if [ "$status" -eq 0 ]; then
+    echo "$output"
+    return 0
+  elif [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+    # A killed supervisor cannot confirm that its writers retired: a shell can
+    # exit 124 while a descendant that ignored TERM is still writing the file.
+    # Keep the file and say the swap state is unknown instead of claiming that
+    # nothing is active.
+    echo "the swap setup was killed at its ${bound}s bound (exit $status); swap state unknown, leaving $file in place" >&2
+    return 0
+  else
+    echo "the swap setup failed (exit $status); swap state unknown" >&2
+    echo "its last line was: $(tail -n 1 <<< "$output")" >&2
+  fi
+  if ! listing=$(timeout -k 5 15 "$cmd" swapon --show=NAME --noheadings --raw); then
+    echo "the swap list could not be read or did not finish; swap state unknown, leaving $file in place" >&2
+    return 0
+  fi
+  # swapoff returns EINVAL for an inactive file. Only deactivate a listed
+  # file created here. Leave the file alone on any uncertain answer.
+  if grep -Fxq -- "$file" <<< "$listing"; then
+    if ! timeout -k 5 30 "$cmd" swapoff "$file"; then
+      echo "swapoff of $file did not finish or failed; swap state unknown, leaving the file in place" >&2
+      return 0
+    fi
+  elif [ "$?" -ne 1 ]; then
+    return 0
+  fi
+  timeout -k 5 30 "$cmd" rm -f -- "$file" || echo "could not remove $file" >&2
+  return 0
+}
+# <<< swap-setup
+if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux && $# == 0 ]]; then
+  timeout -k 5 245 sudo -n timeout -k 5 225 bash -c "$(declare -f setup_swap)
+    setup_swap /swapfile env 120" || echo "could not complete runner swap setup" >&2
+fi
 free -h
 fail=0
 
@@ -290,6 +336,11 @@ run() {
 }
 
 start_fixture 8901 || exit 1
+# The setup that ran before this shard, proved against disposable fixtures: success,
+# timeout, plain failure and uncertain cleanup. Keep it in the first group
+# because a runner whose
+# fixture never bound must run no harness at all - this one included.
+run node test/ui/swap-setup.js
 run node test/ui/test.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/window-close.js http://127.0.0.1:8901/
 # Message details: every fact the core holds, a counter Telegram never reported

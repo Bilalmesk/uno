@@ -4362,6 +4362,185 @@ function toggleSelected(id, extend = false) {
   renderSelection();
 }
 
+// A press inside a selected message is two gestures that start the same way: a
+// click keeps the whole message selected, and a drag across its text narrows the
+// selection to what the drag covers. The bubble is inert in selection mode, so a
+// drag would select nothing at all; the press is therefore handed to the text
+// before the browser decides what the drag is, and selection mode is left only if
+// the drag actually produced a selection inside that bubble.
+//
+// The press is owned while it lasts: one primary pointer, in one account and one
+// chat, on one row. Anything inside the bubble that would act on a click is
+// shielded for the length of the press, so a drag that starts on a link or a
+// picture cannot open it. The press ends on a release anywhere in the window -
+// not only over the list - and on cancellation, blur and retirement, so a
+// bubble can never be left interactive in selection mode.
+function bindSelectionNarrowing() {
+  const history = $('#messages');
+  if (!history) return;
+  const actionInside = 'a[href], button, [role="button"], img, video, audio, [data-media], [data-video-save]';
+  let pressed = null;
+
+  const bubbleUnder = (row, x, y) => $$('.bubble', row).find(bubble => {
+    const box = bubble.getBoundingClientRect();
+    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  }) || null;
+
+  // A press that ends without committing leaves nothing of its own behind: the
+  // partial highlight the drag painted is not a selection the person finished,
+  // and keeping it would leave a range that the whole-message selection knows
+  // nothing about. Only a range this press painted is cleared - one that lies in
+  // the bubble it started on and differs from the text that was there before -
+  // so an ordinary selection made since is left alone.
+  // The range a press creates is identified by the exact boundaries this press
+  // watched the browser make, not by where the range happens to be now: a newer
+  // selection inside the same bubble is a different range with different
+  // boundaries, and clearing on "same bubble and different text" would erase it.
+  // A range is the one a press owns only when both of its boundaries are the
+  // ones that press painted: the same nodes and the same offsets. Equal text at
+  // another place in the bubble is a different range.
+  // Exact boundaries. A nearby range is a different range: admitting one that is
+  // a character out at each end would let an independently made selection be
+  // cleared or narrowed as if this press had made it.
+  const sameOwnedRange = (range, owned) => Boolean(range && owned) &&
+    range.startContainer === owned.startContainer && range.startOffset === owned.startOffset &&
+    range.endContainer === owned.endContainer && range.endOffset === owned.endOffset;
+
+  const clearOwnedRange = (press) => {
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount) return;
+    if (!sameOwnedRange(selection.getRangeAt(0), press.observedRange)) return;
+    selection.removeAllRanges();
+  };
+
+  const restore = (clearRange = false) => {
+    if (!pressed) return;
+    const { bubble, shielded, bubbleEvents } = pressed;
+    if (clearRange) clearOwnedRange(pressed);
+    pressed = null;
+    shielded.forEach(({ el, value, inert }) => { el.style.pointerEvents = value; el.inert = inert; });
+    bubble.style.pointerEvents = bubbleEvents;
+    // The bubble's inertness is the mode's, not the value it had at press: the
+    // selection can end while the press is held - Escape, a cancel - and putting
+    // back `true` would leave an ordinary conversation bubble inert.
+    bubble.inert = state.selectMode;
+  };
+
+  // A press only means anything while the surface it started on is still the one
+  // on screen: another account, another chat or a new load retires it, and a
+  // stale press must not narrow a selection in a chat the person has left.
+  const sameSurface = () => Boolean(pressed) && !accountView.changing &&
+    pressed.account === signedInAccount() && pressed.scope === chatMenuScope() &&
+    pressed.load === state.chatLoad && pressed.peer === state.active;
+
+  history.addEventListener('pointerdown', event => {
+    if (!state.selectMode || !event.isTrusted || !event.isPrimary || event.button !== 0 || pressed) return;
+    const row = event.target.closest?.('.msg');
+    if (!row || !state.selection.has(Number(row.dataset.id))) return;
+    const bubble = bubbleUnder(row, event.clientX, event.clientY);
+    if (!bubble) return;
+    // Pointer events alone shield nothing from the keyboard: a tab or a key
+    // during the press would still reach a link or a button inside the bubble.
+    // Inert covers both, and each element's own state is remembered so a restore
+    // puts back what was there rather than what the shield assumed.
+    const shielded = $$(actionInside, bubble).map(el => ({ el, value: el.style.pointerEvents, inert: el.inert }));
+    shielded.forEach(({ el }) => { el.style.pointerEvents = 'none'; el.inert = true; });
+    const bubbleEvents = bubble.style.pointerEvents;
+    bubble.inert = false;
+    bubble.style.pointerEvents = 'auto';
+    pressed = {
+      bubble, shielded, bubbleEvents, pointerId: event.pointerId,
+      row, rowId: Number(row.dataset.id), selection: state.selection,
+      startX: event.clientX, startY: event.clientY, rangeThen: window.getSelection()?.toString() || '',
+      anchorCaret: caretAt(bubble, event.clientX, event.clientY), pointerCaret: null, observedRange: null,
+      account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, peer: state.active,
+    };
+  }, true);
+
+  // A narrowing is committed only by a release that ends a drag this press
+  // started. A cancel restores and commits nothing: the person did not finish
+  // the gesture, and ending their selection on the way out would be the app
+  // acting on a gesture nobody completed.
+  const finish = (event, commit) => {
+    if (!pressed || (event && event.pointerId !== undefined && event.pointerId !== pressed.pointerId)) return;
+    // Only the person can end their own gesture. A synthesised pointerup that
+    // happens to carry the right pointer id is not a release.
+    if (commit && event && event.isTrusted === false) return;
+    const selection = window.getSelection();
+    const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+    // The press owns the row and bubble it was made on, not whatever now carries
+    // the same number: a re-render can reuse the id for a different node.
+    const moved = Math.abs((event?.clientX ?? pressed.startX) - pressed.startX) +
+      Math.abs((event?.clientY ?? pressed.startY) - pressed.startY) >= 4;
+    const narrowed = commit && sameSurface() && state.selection === pressed.selection &&
+      state.selection.has(pressed.rowId) && pressed.row.isConnected && pressed.bubble.isConnected &&
+      state.selection !== selectionBusy &&
+      Boolean(moved && selection && !selection.isCollapsed && selection.toString().trim() &&
+        selection.toString() !== pressed.rangeThen && range && !range.collapsed &&
+        pressed.bubble.contains(range.startContainer) &&
+        pressed.bubble.contains(range.endContainer) &&
+        // The range being committed has to be the one this press admitted, not
+        // any range that happens to be selected in the same bubble by now.
+        sameOwnedRange(range, pressed.observedRange));
+    restore(!narrowed);
+    if (narrowed) stopSelect();
+  };
+
+  // The release is heard wherever it happens, because a drag that leaves the
+  // list still ends: a listener on #messages alone would leave the bubble open.
+  // Escape ends the selection while a press is held - the app's own handler does
+  // that, and it already works during a press - and the range goes with it in the
+  // same turn. A deferred clear would race whatever else paints, and a selection
+  // that has ended while its highlight is still painted is a state the person
+  // cannot see. The release afterwards commits nothing: the press no longer
+  // belongs to a selected row.
+  window.addEventListener('keydown', event => {
+    if (!pressed || event.key !== 'Escape' || event.isComposing) return;
+    window.getSelection()?.removeAllRanges();
+  }, true);
+  // The range a press owns is worked out from the gesture's own coordinates, not
+  // from watching the selection. A selection change cannot say who caused it: a
+  // capture-phase read during the move is a move stale, an event that never
+  // arrives leaves an arm waiting, and an arm that is waiting is spent by the
+  // next change from any source. The caret under the pointer at the press and at
+  // each move is the gesture describing itself, and a selection made by anything
+  // else does not match it.
+  const caretAt = (bubble, x, y) => {
+    const caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    if (!caret || !bubble.isConnected || !bubble.contains(caret.startContainer)) return null;
+    return { node: caret.startContainer, offset: caret.startOffset };
+  };
+  const ownedRangeOf = (press) => {
+    const from = press.anchorCaret, to = press.pointerCaret;
+    if (!from || !to) return null;
+    const range = document.createRange();
+    try { range.setStart(from.node, from.offset); } catch { return null; }
+    try { range.setEnd(to.node, to.offset); } catch { return null; }
+    const forward = range.collapsed || range.toString().length > 0;
+    // A drag backwards makes the pointer caret the start of the range.
+    if (range.startContainer === to.node && range.startOffset === to.offset &&
+        !(from.node === to.node && from.offset === to.offset)) {
+      const back = document.createRange();
+      try { back.setStart(to.node, to.offset); back.setEnd(from.node, from.offset); } catch { return null; }
+      return boundaryOf(back);
+    }
+    return forward ? boundaryOf(range) : null;
+  };
+  const boundaryOf = (range) => ({
+    startContainer: range.startContainer, startOffset: range.startOffset,
+    endContainer: range.endContainer, endOffset: range.endOffset,
+  });
+  document.addEventListener('pointermove', event => {
+    if (!pressed || event.pointerId !== pressed.pointerId || !event.buttons || !event.isTrusted) return;
+    pressed.pointerCaret = caretAt(pressed.bubble, event.clientX, event.clientY);
+    pressed.observedRange = ownedRangeOf(pressed);
+  }, true);
+  window.addEventListener('pointerup', event => finish(event, true), true);
+  window.addEventListener('pointercancel', event => finish(event, false), true);
+  window.addEventListener('blur', () => restore(true));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) restore(true); });
+}
+
 function bindSelectionHistory() {
   const history = $('#messages');
   history.addEventListener('click', (event) => {
@@ -27249,6 +27428,7 @@ function bindApp() {
     });
   }
   bindSelectionHistory();
+  bindSelectionNarrowing();
   bindSpoilers();
   bindPollVotes();
   const playBox = $('#messages');

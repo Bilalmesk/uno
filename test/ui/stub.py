@@ -37,6 +37,10 @@ if STALL_MODE:
 # generate, and the seed that makes the run repeatable. See long_chat().
 LONG_CHAT_N = int(os.environ.get("LONG_CHAT", "10000"))
 LONG_CHAT_SEED = int(os.environ.get("LONG_CHAT_SEED", "1"))
+# The mixed chat is the long chat with the row shapes a conversation screen
+# actually lays out. See mixed_chat.py for why both fixtures exist.
+MIXED_CHAT_N = int(os.environ.get("MIXED_CHAT", "10000"))
+MIXED_CHAT_SEED = int(os.environ.get("MIXED_CHAT_SEED", "1"))
 
 # premium is the account's own Telegram Premium flag, not Uno's local look.
 # /test/self-premium flips it so a harness can watch the same page both ways.
@@ -279,6 +283,10 @@ def long_chat(n, seed=1, peer_key="user:1"):
 
 
 LONG = long_chat(LONG_CHAT_N, LONG_CHAT_SEED) if MODE == 'app-long' else []
+if MODE == 'app-mixed':
+    sys.path.insert(0, HERE)
+    from mixed_chat import mixed_chat
+    LONG = mixed_chat(MIXED_CHAT_N, MIXED_CHAT_SEED)
 
 # The quote jump's fixture: a long history served in pages, a reply whose
 # original sits two pages back, and a reply whose original does not exist at all.
@@ -1012,7 +1020,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-unread': STATE_READY, 'app-pinned': STATE_READY, 'app-saved': STATE_READY,
              'app-comments': STATE_READY, 'app-pins': STATE_READY, 'app-pins-paged': STATE_READY,
              'app-forum': STATE_READY,
-             'app-long': STATE_READY,
+             'app-long': STATE_READY, 'app-mixed': STATE_READY,
              'app-shape': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
@@ -1052,7 +1060,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                     profile["member_count"] = count
             return self._json(profile)
         if p == '/api/dialogs':
-            if MODE == 'app-long':
+            if MODE in ('app-long', 'app-mixed'):
                 # One chat, its newest message on top, and the count the long
                 # fixture was asked for. The last row is built from the newest
                 # generated message so the preview and the window agree.
@@ -1212,7 +1220,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             asked = (parse_qs(urlparse(self.path).query).get('peer') or [''])[0]
             if asked == 'user:%d' % SELF["id"]:
                 msgs = [dict(SAVED_MESSAGE)]
-            if MODE == 'app-long':
+            if MODE in ('app-long', 'app-mixed'):
                 # Pages of 50 walked backwards by id, oldest first in the reply
                 # and a cursor, exactly as the core answers, so the page's own
                 # paging is exercised rather than a single dump.

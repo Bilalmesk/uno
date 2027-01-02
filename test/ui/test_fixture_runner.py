@@ -115,6 +115,12 @@ if [ "$UNO_TEST_SCENARIO" = fail_last ] && [ "$1" = "$UNO_TEST_LAST" ]; then exi
 if [ "$1" = test/ui/test_fixture_runner.py ]; then
     exec {shlex.quote(SYSTEM_PYTHON)} "$@"
 fi
+# The scratch copy has no mixed-chat test beside it; the real run-all.sh
+# runs the real file, and this stand-in only keeps the launcher test about
+# the launcher.
+if [ "$1" = test/ui/test_mixed_chat.py ]; then
+    exit 0
+fi
 if [ "$1" = -m ]; then
     selected_port=$3
 else

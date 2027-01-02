@@ -464,6 +464,7 @@ const AR = {
   'Dice roll': 'رمي النرد', 'Dart throw': 'رمي السهام', 'Basketball shot': 'تسديدة كرة السلة',
   'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
   'Cancel download': 'إلغاء التنزيل', 'Open file': 'فتح الملف', 'Download': 'تنزيل',
+  'Save As…': 'حفظ باسم…', 'Show in folder': 'إظهار في المجلد', 'Copy filename': 'نسخ اسم الملف', 'More reactions': 'المزيد من التفاعلات',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
   'Search emoji': 'ابحث عن رمز', 'Emoji categories': 'فئات الرموز',
@@ -6063,7 +6064,7 @@ function bindChatRowMenu() {
 }
 
 let messageMenuTarget = null;
-const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
+const messageMenuLabels = { save_file:'Save As…', folder:'Show in folder', filename:'Copy filename', reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
   forward: 'Forward', save_media: 'Save image', details: 'Message details',
@@ -6123,6 +6124,11 @@ function messageMenuActions(row, message) {
     // A shot turns the conversation into a picture that leaves the app, so it
     // sits behind the same answer as copying: offered unless the core has said
     // this message is protected, and asked again when the picture is drawn.
+    if (message.media_kind === 'file' && !message.ttl && !message.deleted) {
+      actions.push('save_file');
+      if (documents.get(documentKey(message))?.state === 'done') actions.push('folder');
+      if (mediaInfoOf(message).name) actions.push('filename');
+    }
     actions.push('shot');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
     if (typeof message.text === 'string' && message.text.trim()) actions.push('copy_text');
@@ -6808,6 +6814,24 @@ function bindMenuPreferences() {
   });
 }
 
+function messageIcon(action) {
+  const paths = {
+    save_file:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+    folder:'M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10H3z',
+    details:'M12 11v6m0-10v.3M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0',
+    shot:'M3 8h4l2-3h6l2 3h4v12H3zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+    translate:'M3 6h12M9 3v3m3 0c-1 6-5 9-9 11M6 9l5 6m1 6 5-12 5 12m-8-4h6',
+    hide:'M3 3l18 18M4 8l-2 4q8 11 15 6M8 6q8-4 14 6l-2 3',
+    unhide:'M2 12Q12-2 22 12Q12 26 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+    copy_link:'M10 14l4-4m-4-2 3-3a4 4 0 0 1 6 6l-3 3m-2 2-3 3a4 4 0 0 1-6-6l3-3',
+    more:'M6 9l6 6 6-6',
+  };
+  const key = {download:'save_file',save_media:'save_file',filename:'copy',copy_text:'copy',copy_image:'copy',
+    delete_me:'delete',delete_here:'delete'}[action] || action;
+  const body = paths[key] ? `<path d="${paths[key]}"/>` : msgActionIcons[key] || chatMenuIcons[key] || msgActionIcons.copy;
+  return `<svg viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+}
+
 function showMessageMenu(row, point, trigger = null, keyboard = false, extended = keyboard) {
   const message = messageMenuMessage(row);
   if (!message) return false;
@@ -6828,7 +6852,10 @@ function showMessageMenu(row, point, trigger = null, keyboard = false, extended 
     };
   }
   const actions = messageMenuActions(row, message).filter(action => menuActionVisible(action, extended));
-  menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
+  const quick = actions.includes('react') ? `<div class="quick-reactions" role="group" aria-label="${esc(t('Add a reaction'))}">
+    ${QUICK_REACTIONS.slice(0,6).map(e => `<button type="button" tabindex="-1" data-quick="${e}">${e}</button>`).join('')}
+    <button type="button" tabindex="-1" data-quick="" aria-label="${esc(t('More reactions'))}">${messageIcon('more')}</button></div>` : '';
+  menu.innerHTML = quick + actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}" class="${a.startsWith('delete')?'danger':''}">${messageIcon(a)}${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
   if (menuActionVisible('download', extended)) addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
@@ -6838,7 +6865,7 @@ function showMessageMenu(row, point, trigger = null, keyboard = false, extended 
     // A key or assistive technology may have focused a different action
     // before this frame. Keep that choice when Enter arrives.
     if (messageMenuTarget === target && !menu.contains(document.activeElement)) {
-      menu.firstElementChild?.focus({ preventScroll: true });
+      menu.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
     }
   });
   return true;
@@ -6852,7 +6879,7 @@ function positionMessageMenu(menu, row, point, trigger) {
   const inset = popupTopInset();
   // A long menu centered on a media row can cover its own trigger after
   // scrolling. Fit the list on the larger side and scroll inside the menu.
-  menu.style.maxBlockSize = '';
+  menu.style.maxBlockSize = Math.max(0,innerHeight - inset - 8) + 'px';
   const above = bounds.top - inset;
   const below = window.innerHeight - 8 - bounds.bottom;
   if (trigger && !point && Math.max(above, below) >= 80) {
@@ -6977,6 +7004,9 @@ function bindMessageMenu() {
   const history = $('#messages');
   const menu = $('#message-menu');
   bindMessageActionPlacement(history);
+  history.addEventListener('dragstart', e => { if (e.target.closest('img, a, button')) e.preventDefault(); });
+  window.addEventListener('contextmenu', e => { if (e.target.closest('#chat-pane, #message-menu')) e.preventDefault(); });
+  window.addEventListener('resize', () => { if (messageMenuTarget) closeMessageMenu(true); });
   const visibleTarget = () => {
     const bounds = history.getBoundingClientRect();
     return [...history.querySelectorAll('.msg')].reverse().find(row => {
@@ -6987,8 +7017,10 @@ function bindMessageMenu() {
   history.addEventListener('contextmenu', event => {
     if (!event.isTrusted || window.getSelection()?.isCollapsed === false) return;
     const target = event.target;
-    if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]')) return;
-    const row = target.closest('.bubble')?.closest('.msg');
+    if (event.button !== 2 && target.closest('.play, audio, video')) return;
+    // Selected text, links and media viewers already have dedicated Uno actions.
+    if (event.defaultPrevented || target.closest('a[href], video, input, textarea, select, [contenteditable], img[data-media]')) return;
+    const row = target.closest('.msg');
     if (showMessageMenu(row, { x: event.clientX, y: event.clientY }, null, false, event.ctrlKey || event.metaKey)) event.preventDefault();
   });
   history.addEventListener('keydown', event => {
@@ -7054,13 +7086,21 @@ function bindMessageMenu() {
   });
   menu.addEventListener('click', event => {
     if (!event.isTrusted) return;
-    const button = event.target.closest('[data-message-menu-action]');
+    const button = event.target.closest('[data-message-menu-action], [data-quick]');
     const target = messageMenuTarget;
     const message = target && messageMenuMessage(target.row);
-    const action = button?.dataset.messageMenuAction;
+    const quick = button?.dataset.quick;
+    const action = quick !== undefined ? 'react' : button?.dataset.messageMenuAction;
     closeMessageMenu(true);
     if (!message || message !== target.message || !messageMenuCurrent(target) ||
         messageMenuMessage(target.row) !== message || !messageMenuActions(target.row, message).includes(action)) return;
+    if (quick) {
+      const chosen = (reactionList(message.reactions) || []).some(r => r.emoji === quick && r.chosen);
+      void toggleReaction(message.msg_id, quick, chosen);
+      return;
+    }
+    if (action === 'save_file' || action === 'folder') void documentAction(message, action === 'folder' ? 'folder' : 'save');
+    if (action === 'filename') void exportWithPermission(message, action, target.row);
     if (action === 'edit' && message.text === target.text && message.edit_ts === target.editTS) {
       startEdit(message.msg_id, message);
     }
@@ -7096,6 +7136,15 @@ function bindMessageMenu() {
     if (event.key === 'Escape' || event.key === 'Tab') {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
       closeMessageMenu(true);
+      return;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      const choices = [...menu.querySelectorAll('[data-quick]')];
+      if (!choices.length) return;
+      event.preventDefault();
+      const delta = (event.key === 'ArrowRight') !== (document.documentElement.dir === 'rtl') ? 1 : -1;
+      const pos = choices.indexOf(document.activeElement);
+      choices[pos === -1 ? 0 : (pos + delta + choices.length) % choices.length].focus({preventScroll:true});
       return;
     }
     const buttons = [...menu.querySelectorAll('[role="menuitem"]')];
@@ -7185,7 +7234,7 @@ function addVideoMessageMenuItem(menu, row, message, target) {
   button.setAttribute('role', 'menuitem');
   button.tabIndex = -1;
   button.dataset.messageMenuAction = 'download';
-  button.textContent = t('Download video') + '…';
+  button.innerHTML = messageIcon('download') + esc(t('Download video')) + '…';
   menu.insertBefore(button, menu.lastElementChild);
   button.addEventListener('click', event => {
     event.stopPropagation();
@@ -12754,7 +12803,7 @@ function documentProgress(event) {
     const [scope,peer,id,doc_id] = JSON.parse(key);
     if (scope !== chatMenuScope()) return;
     const m = {peer_key:peer,msg_id:id,media_json:JSON.stringify({doc_id})};
-    paintDocument(m, {...job,...event});
+    paintDocument(m, {...job,...event,saveAfter:event.state === 'done' ? false : job.saveAfter});
     if (event.state === 'done' && job.saveAfter) void documentAction(m, 'save');
     return;
   }
@@ -15224,7 +15273,7 @@ const msgActionIcons = {
   forward: '<path d="m14.6 6.6 5.2 5.4-5.2 5.4"/><path d="M19.8 12h-9.6A6.2 6.2 0 0 1 4 5.8V5"/>',
   copy: '<rect x="8.6" y="8.6" width="11.4" height="11.4" rx="2.8"/><path d="M15.6 8.6V6.8A2.8 2.8 0 0 0 12.8 4H6.8A2.8 2.8 0 0 0 4 6.8v6a2.8 2.8 0 0 0 2.8 2.8h1.8"/>',
   more: '<circle cx="6.2" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="17.8" cy="12" r="1.45" fill="currentColor" stroke="none"/>',
-  menu: '<circle cx="6.2" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="17.8" cy="12" r="1.45" fill="currentColor" stroke="none"/>',
+  menu: '<path d="M6 9l6 6 6-6"/>',
   select: '<rect x="4" y="4" width="16" height="16" rx="4.2"/><path d="m8.4 12.2 2.6 2.6 4.6-5.2"/>',
   edit: '<path d="M5 19h3.3l9.2-9.2a2.4 2.4 0 0 0-3.3-3.3L5 15.7z"/><path d="m13.3 7.4 3.3 3.3"/>',
   delete: '<path d="M4.6 7h14.8"/><path d="M9.6 7V5.4A1.4 1.4 0 0 1 11 4h2a1.4 1.4 0 0 1 1.4 1.4V7"/><path d="m6.4 7 .9 11.1A1.9 1.9 0 0 0 9.2 20h5.6a1.9 1.9 0 0 0 1.9-1.9L17.6 7"/><path d="M10.4 11v5M13.6 11v5"/>',
@@ -15290,7 +15339,7 @@ function messageMarkup(m, ctx, index) {
           ${msgActionButton('menu', 'Message actions', ' aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"')}
         </div>`}
       </div>
-      ${media ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${msgActionIcons.more}</svg></button>` : ''}
+      ${media ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></button>` : ''}
     </div>`;
     ctx.lastSender = m.sender_key;
     ctx.lastTs = m.ts;
@@ -26008,6 +26057,12 @@ async function exportWithPermission(message, action, row) {
     toast(verdict.state === 'protected'
       ? t('This message is protected and cannot be copied.')
       : protectionUnchecked(action), true);
+    return;
+  }
+  if (action === 'filename') {
+    if (now.media_json !== message.media_json) return;
+    try { await navigator.clipboard.writeText(mediaInfoOf(now).name); toast(t('Copied')); }
+    catch { toast(t('Could not copy'), true); }
     return;
   }
   const src = $('.shot img[data-media]', row)?.currentSrc || $('.shot img[data-media]', row)?.src || '';

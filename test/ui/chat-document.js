@@ -58,6 +58,12 @@ const puppeteer = require('puppeteer-core');
     await click('Open');
     await page.waitForFunction(() => ![...documents.values()].some(j => j.waiting));
     assert.deepEqual(actions,['download','pause','download','download','open']);
+    await page.click(file+' .file-name',{button:'right'});
+    await page.waitForSelector('#message-menu [data-message-menu-action="folder"]',{visible:true});
+    assert.equal(await page.$$eval('#message-menu [data-quick]', els => els.length),7);
+    for (const a of ['save_file','filename','folder','copy_text']) assert.ok(await page.$('#message-menu [data-message-menu-action="'+a+'"] svg'));
+    await page.keyboard.press('Escape');
+    assert.ok(await page.$eval('#message-menu',el => el.hidden));
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 })();

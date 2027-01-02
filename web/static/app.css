@@ -4814,3 +4814,17 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 button.file .file-details > span { display: block; }
 button.file .file-ico svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 button.file .transfer { font-variant-numeric: tabular-nums; }
+
+#message-menu { min-inline-size: min(254px, 100vw - 16px); padding: 6px; border-radius: 16px; overscroll-behavior: contain; }
+#message-menu svg, .msg-more svg { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+#message-menu [role=menuitem] { min-block-size: 32px; padding: 5px 10px; }
+.quick-reactions { display:flex; align-items:center; justify-content: space-between; padding-block: 2px 7px; margin-block-end: 4px; border-block-end: 1px solid var(--line); }
+.quick-reactions button { font-size: 20px; inline-size: 34px; block-size: 34px; display:grid; place-items:center; border-radius:50%; color:var(--text-2); }
+.quick-reactions svg { width:17px; }
+.quick-reactions button:is(:hover,:focus-visible) { background:var(--fill-2); }
+@media (prefers-reduced-motion:no-preference) {
+  #message-menu:not([hidden]) { animation: menuEnter 120ms ease-out; }
+  .quick-reactions button { transition: transform 120ms ease-out; }
+  .quick-reactions button:hover { transform: scale(1.12); }
+}
+@keyframes menuEnter { from { opacity: .35; translate: 0 3px; } }

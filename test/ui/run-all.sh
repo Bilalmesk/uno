@@ -77,22 +77,25 @@ setup_swap() {
     echo "$output"
     return 0
   elif [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
-    echo "the swap setup did not finish within its ${bound}s bound (exit $status); running without it" >&2
-    # A killed supervisor cannot confirm that its writers retired.
-    if [ "$status" -eq 137 ]; then return 0; fi
+    # A killed supervisor cannot confirm that its writers retired: a shell can
+    # exit 124 while a descendant that ignored TERM is still writing the file.
+    # Keep the file and say the swap state is unknown instead of claiming that
+    # nothing is active.
+    echo "the swap setup was killed at its ${bound}s bound (exit $status); swap state unknown, leaving $file in place" >&2
+    return 0
   else
-    echo "the swap setup failed (exit $status); running without it" >&2
+    echo "the swap setup failed (exit $status); swap state unknown" >&2
     echo "its last line was: $(tail -n 1 <<< "$output")" >&2
   fi
   if ! listing=$(timeout -k 5 15 "$cmd" swapon --show=NAME --noheadings --raw); then
-    echo "the swap list could not be read or did not finish; leaving $file in place" >&2
+    echo "the swap list could not be read or did not finish; swap state unknown, leaving $file in place" >&2
     return 0
   fi
   # swapoff returns EINVAL for an inactive file. Only deactivate a listed
   # file created here. Leave the file alone on any uncertain answer.
   if grep -Fxq -- "$file" <<< "$listing"; then
     if ! timeout -k 5 30 "$cmd" swapoff "$file"; then
-      echo "swapoff of $file did not finish or failed; leaving the file in place" >&2
+      echo "swapoff of $file did not finish or failed; swap state unknown, leaving the file in place" >&2
       return 0
     fi
   elif [ "$?" -ne 1 ]; then

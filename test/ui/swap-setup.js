@@ -25,6 +25,10 @@ case "$1" in
   fallocate)
     if [ "$FAKE_MODE" = killed ]; then exit 137; fi
     if [ "\${FAKE_MODE}" = timeout ]; then head -c 4096 /dev/zero > "$FAKE_FILE"; sleep 30; fi
+    if [ "\${FAKE_MODE}" = timeout-termp ]; then
+      ( trap '' TERM; sleep 2; head -c 4096 /dev/zero > "$FAKE_FILE" ) &
+      sleep 30
+    fi
     if [ "\${FAKE_MODE}" != success ]; then head -c 4096 /dev/zero > "$FAKE_FILE"; echo "fallocate: cannot open $FAKE_FILE: No space left on device" >&2; exit 3; fi
     head -c 4096 /dev/zero > "$FAKE_FILE" ;;
   swapon)
@@ -71,20 +75,37 @@ assert.ok(!ok.calls.some((c) => c.startsWith('swapoff')), 'a working swap must n
 assert.ok(!ok.calls.some((c) => c.startsWith('rm ')), 'a working swap file must not be removed');
 assert.ok(ok.exists, 'a working swap file stays');
 
-// 2. It times out: the bound's own status, named as a timeout, and the space is
-//    given back - the file is gone, not merely asked to go.
+// 2. It times out: the bound's own status, named as a timeout, and the file is
+//    kept. 124 does not prove the writers retired, so the space is not given back
+//    on the strength of the supervisor's exit alone.
 const slow = setup('timeout', { bound: 1 });
 assert.equal(slow.status, 0, 'a timed-out setup must not fail the script');
-assert.match(slow.stderr, /did not finish within its 1s bound \(exit 124\)/,
-  `a timeout must say so and carry the status: ${slow.stderr}`);
+assert.match(slow.stderr, /killed at its 1s bound \(exit 124\); swap state unknown, leaving .* in place/,
+  `a timeout must say it is unknown and carry the status: ${slow.stderr}`);
 assert.ok(!/failed \(exit/.test(slow.stderr), 'a timeout must not also read as a plain failure');
-assert.ok(slow.calls.some((c) => c.startsWith('rm ')), 'a timed-out setup must remove the file');
-assert.ok(!slow.exists, 'the partially allocated file must be gone after a timeout');
+assert.ok(!slow.calls.some((c) => c.startsWith('rm ')), 'a timed-out setup must not remove the file');
+assert.ok(slow.exists, 'the file must be preserved after a timeout');
+
+// 2b. The case that makes 124 untrustworthy: a descendant that ignores TERM keeps
+//     writing after the supervisor exits 124. The file it is writing into must
+//     still be there afterwards, which is only true if nothing removed it.
+const late = setup('timeout-termp', { bound: 1 });
+assert.equal(late.status, 0, 'a killed setup must not fail the script');
+assert.match(late.stderr, /killed at its 1s bound \(exit 124\); swap state unknown/,
+  `a killed setup must say the state is unknown: ${late.stderr}`);
+assert.ok(!late.calls.some((c) => c.startsWith('rm ')), 'a killed setup must not remove the file');
+const lateDeadline = Date.now() + 8000;
+while (Date.now() < lateDeadline && (!fs.existsSync(swapfile) || fs.statSync(swapfile).size === 0)) {
+  spawnSync('sleep', ['0.2']);
+}
+assert.ok(fs.existsSync(swapfile), 'the file a surviving writer still targets must be kept');
+assert.ok(fs.statSync(swapfile).size > 0,
+  'the surviving writer must have written into the file the setup kept, which is why 124 cannot authorise removal');
 
 // A forced kill leaves ownership of outstanding writes uncertain.
 const killed = setup('killed');
 assert.equal(killed.status, 0);
-assert.match(killed.stderr, /did not finish .*exit 137/);
+assert.match(killed.stderr, /killed at its 20s bound \(exit 137\); swap state unknown/);
 assert.ok(killed.exists);
 assert.ok(!killed.calls.some(c => /^(rm|swapoff|swapon) /.test(c)));
 
@@ -101,7 +122,7 @@ assert.ok(!bad.exists, 'the partially allocated file must be gone after a plain 
 //    nothing is removed. Deleting a file that might be the running swap is worse
 //    than leaving 4G behind.
 const blind = setup('unreadable');
-assert.match(blind.stderr, /the swap list could not be read .*leaving .* in place/,
+assert.match(blind.stderr, /the swap list could not be read .*swap state unknown, leaving .* in place/,
   `an unreadable list must say it is leaving the file: ${blind.stderr}`);
 assert.ok(!blind.calls.some((c) => c.startsWith('rm ')), 'an unreadable list must not remove anything');
 assert.ok(blind.exists, 'the file must be preserved when the swap state is unknown');
@@ -109,7 +130,7 @@ assert.ok(blind.exists, 'the file must be preserved when the swap state is unkno
 // 4b. Deactivation fails: the file stays, because a swap that would not turn off
 //     may still be holding the file.
 const stuck = setup('swapoff-fails');
-assert.match(stuck.stderr, /swapoff of .* leaving the file in place/, `a failed swapoff must say so: ${stuck.stderr}`);
+assert.match(stuck.stderr, /swapoff of .* swap state unknown, leaving the file in place/, `a failed swapoff must say so: ${stuck.stderr}`);
 assert.ok(!stuck.calls.some((c) => c.startsWith('rm ')), 'a failed swapoff must not remove the file');
 assert.ok(stuck.exists, 'the file must be preserved when swapoff fails');
 
@@ -139,4 +160,4 @@ fs.rmSync(swapfile);
 fs.unlinkSync(calls);
 fs.unlinkSync(fakeCommand);
 fs.rmdirSync(dir);
-console.log('Swap setup passed all nine allocation, timeout and cleanup cases.');
+console.log('Swap setup passed all ten allocation, timeout, kill and cleanup cases.');

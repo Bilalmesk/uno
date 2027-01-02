@@ -6428,6 +6428,40 @@ function topicReadBlocked(peer) {
   return state.topicPeer === peer && state.topic > 0;
 }
 
+// Never advance the forum cursor for a selected topic. Intersect visible
+// rows with proven topic membership after layout, then recheck the session
+// before accepting the response.
+async function sendTopicRead(peer, topic, load, sameSession) {
+  const current = () => sameSession() && state.chatLoad === load && state.active === peer &&
+    state.topicPeer === peer && state.topic === topic && !document.hidden &&
+    $('#app').classList.contains('reading');
+  if (!current() || !state.peers?.[peer]?.forum || telegramCursor(topic) <= 1) return;
+  const visible = new Set(visibleUnreadIDs($('#messages')));
+  let maxID = 0;
+  for (const msg of state.messages) {
+    if (msg.peer_key === peer && visible.has(msg.msg_id) && messageInTopic(msg, topic)) {
+      maxID = Math.max(maxID, msg.msg_id);
+    }
+  }
+  if (!maxID || maxID <= (topicFromList(peer, topic)?.read_inbox || 0)) return;
+  try {
+    await api('/api/read', { method: 'POST', body: JSON.stringify({ peer, max_id: maxID, topic }) });
+  } catch {
+    return;
+  }
+  if (current()) refreshTopicList(peer);
+}
+
+// Telegram's topic list is the only place a topic's unread count and read floor
+// come from, so anything that moves them asks for it again.
+function refreshTopicList(peer) {
+  if (!peer) return;
+  if (state.topicList.peer === peer) state.topicList = { ...state.topicList, asked: false };
+  if (state.active !== peer) return;
+  void askForTopics();
+  renderTopicBar();
+}
+
 // A selected topic is read-only in this slice, and that rule is asked here by
 // every entry that would write - not only by the composer, which a reaction, a
 // pin or an edit would otherwise step around.
@@ -17060,7 +17094,12 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     // An unread jump leaves the chat unread: only the messages actually seen
     // on screen are consumed, by the visibility scanner, once they arrive.
     const preserveUnread = channelHistory && (opts.latest || unreadAtOpen || row?.dialog?.unread > 0 || row?.dialog?.unread_mark);
-    if (maxID && !channelPreview && !jumpView && !preserveUnread && sameSession() &&
+    // A topic view reads that topic and nothing else: the chat's own read is
+    // what would clear the forum's other topics on the server, so it is never
+    // sent from here, and the topic's read is.
+    if (topic > 1 && !channelPreview && !jumpView && !around && !linked && row && sameSession()) {
+      requestAnimationFrame(() => void sendTopicRead(key, topic, load, sameSession));
+    } else if (!topic && maxID && !channelPreview && !jumpView && !preserveUnread && sameSession() &&
         !topicReadBlocked(key) && (row || !channelHistory)) {
       api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
       // A successful request is not proof the badge can be cleared: a
@@ -22584,6 +22623,12 @@ function handleEvent(name, payload) {
       }
       break;
     }
+    case 'topic_read':
+      // Another device read a topic. Its read state lives on the server and is
+      // answered in the topic list, so the list is re-read rather than patched
+      // with the count this update happens to carry.
+      if (payload?.peer_key) refreshTopicList(payload.peer_key);
+      break;
     case 'typing':
       noteTypingPeer(payload?.peer_key, payload?.user_key, payload?.action);
       break;
@@ -22742,7 +22787,7 @@ function connectEvents() {
   if (useBridge()) return;
   const src = new EventSource('/api/events');
   eventStream = src;
-  for (const name of ['state', 'qr_refresh', 'sessions_connection', 'outgoing_call', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories']) {
+  for (const name of ['state', 'qr_refresh', 'sessions_connection', 'outgoing_call', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories', 'topic_read']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }

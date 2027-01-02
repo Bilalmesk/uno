@@ -1166,17 +1166,29 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer  string `json:"peer"`
 		MaxID int    `json:"max_id"`
+		// Only an omitted topic permits a peer-wide read. An explicit
+		// null, zero or General must never fall back to that route.
+		Topic json.RawMessage `json:"topic"`
 	}
+	var topic int
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF ||
-		!validDialogActionPeer(req.Peer) || req.MaxID <= 0 || req.MaxID > 1<<31-1 {
+		!validDialogActionPeer(req.Peer) || req.MaxID <= 0 || req.MaxID > 1<<31-1 ||
+		req.Topic != nil && (!strings.HasPrefix(req.Peer, "channel:") ||
+			json.Unmarshal(req.Topic, &topic) != nil || topic <= 1 || topic > 1<<31-1) {
 		fail(w, http.StatusBadRequest, errors.New("Select a chat and a valid Telegram message to mark as read."))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.mgr.MarkRead(ctx, req.Peer, req.MaxID); err != nil {
+	mark := func() error {
+		if topic > 1 {
+			return s.mgr.MarkReadTopic(ctx, req.Peer, topic, req.MaxID)
+		}
+		return s.mgr.MarkRead(ctx, req.Peer, req.MaxID)
+	}
+	if err := mark(); err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, tg.ErrReadOffline) {
 			status = http.StatusServiceUnavailable

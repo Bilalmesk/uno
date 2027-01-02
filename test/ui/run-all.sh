@@ -1000,6 +1000,14 @@ start_fixture 8971 app-forum || exit 1
 run node test/ui/topic-bar.js http://127.0.0.1:8971/#peer=channel:901
 stop_fixture
 
+# A topic's read is the thread's own read: messages.readDiscussion for the
+# topic's root, never the chat's read, which would clear the forum's other
+# topics on the server. The badge comes from Telegram's list, so it clears when
+# the list is re-read rather than being counted down in the page.
+start_fixture 8972 app-forum-read || exit 1
+run node test/ui/topic-read.js http://127.0.0.1:8972/#peer=channel:901
+stop_fixture
+
 # A player that runs out of bytes, waits, and carries on when they arrive, with
 # nothing dispatched by the harness. The clip has to be longer than the player's
 # buffer or there is nothing to starve on, so it is generated here rather than

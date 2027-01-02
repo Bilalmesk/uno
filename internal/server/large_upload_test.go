@@ -236,7 +236,9 @@ func TestLargeUploadCancelledDuringSendRemovesFileAfterItCloses(t *testing.T) {
 	close(stopped)
 	<-done
 	finished = true
-	if _, err := handle.Stat(); !errors.Is(err, os.ErrClosed) {
+	// Stat can return a raw invalid-handle error on Windows. Seek goes
+	// through the file descriptor's closed check on all platforms.
+	if _, err := handle.Seek(0, io.SeekCurrent); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("active upload handle was not closed after draining: %v", err)
 	}
 	noStageFiles(t, dir)

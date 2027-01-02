@@ -12,11 +12,8 @@ import (
 // moves that topic's own read position; the ordinary channel read carries no
 // thread at all and marks the whole forum read up to the id it is given.
 //
-// The two are alternatives on one branch and never both: reading a topic sends
-// this call and not channels.readHistory. That is only correct because Uno has
-// no "view the forum as one history" mode - in that mode there is no topic view
-// and the ordinary channel read is the right call. If such a mode is ever added,
-// this branch has to be keyed on it, or it becomes the defect it fixes.
+// All topics uses the ordinary chat marker. A selected named topic must
+// never fall back to that route, including when Telegram rejects the read.
 
 // topicMarkReadRPC is the one call marking a topic read makes. It is named
 // apart from topicReadRPC in forum_history.go, which is the call that pages a
@@ -28,7 +25,7 @@ type topicMarkReadRPC interface {
 // readTopicHistory marks one topic read up to maxID. root is the message that
 // started the thread, which is the id Telegram knows the topic by.
 func readTopicHistory(ctx context.Context, api topicMarkReadRPC, peer tg.InputPeerClass, root, maxID int) error {
-	if root <= 0 || root > 1<<31-1 {
+	if root <= 1 || root > 1<<31-1 {
 		return errors.New("a positive topic id is required")
 	}
 	if maxID <= 0 || maxID > 1<<31-1 {
@@ -50,7 +47,7 @@ func readTopicHistory(ctx context.Context, api topicMarkReadRPC, peer tg.InputPe
 // per-topic read state of its own, so there is nothing local to move either: the
 // topic list keeps the numbers Telegram has, which is what hiding a read means.
 func (m *Manager) MarkReadTopic(ctx context.Context, peerKey string, root, maxID int) error {
-	if root <= 0 || root > 1<<31-1 || maxID <= 0 || maxID > 1<<31-1 {
+	if root <= 1 || root > 1<<31-1 || maxID <= 0 || maxID > 1<<31-1 {
 		return errors.New("invalid Telegram read marker")
 	}
 	if err := ctx.Err(); err != nil {
@@ -76,13 +73,7 @@ func (m *Manager) MarkReadTopic(ctx context.Context, peerKey string, root, maxID
 	if !current() {
 		return ErrReadOffline
 	}
-	// The badge is drawn from Telegram's own topic list, so the page is told
-	// which topic moved rather than handed a count this side worked out.
-	if m.hub != nil {
-		m.hub.Publish(Event{Type: "topic_read", Data: map[string]any{
-			"peer_key": peerKey, "topic": root, "read_inbox": maxID,
-		}})
-	}
+	// The initiating page refreshes the list on acknowledgement.
 	return nil
 }
 

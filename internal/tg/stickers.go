@@ -17,10 +17,8 @@ import (
 
 // Stickers in the composer.
 //
-// The picker lists the packs the account has installed, draws one pack at a
-// time, and sends a sticker the account already owns. Nothing here installs,
-// removes or searches a pack: those are separate jobs with their own failure
-// modes, and the composer is not the place to grow them.
+// Installed packs, recent and favorite stickers, sticker search and saved GIFs
+// share the preview cache and the same send-by-reference path.
 //
 // The access hash and the file reference never leave the core, the same split
 // custom emoji use: the page asks for a pack by id and for a sticker by
@@ -306,6 +304,13 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 		m.stickerMu.Unlock()
 		return nil, fmt.Errorf("pack %d is no longer an installed sticker pack", setID)
 	}
+	m.cacheStickerList(setID, ticket, resolved, complete)
+	m.stickerMu.Unlock()
+	return out, nil
+}
+
+// Caller holds stickerMu. The last list that supplied a document owns its refresh.
+func (m *Manager) cacheStickerList(setID int64, ticket uint64, resolved map[int64]MediaInfo, complete bool) {
 	if m.stickerDetailApplied == nil {
 		m.stickerDetailApplied = make(map[int64]uint64, 4)
 	}
@@ -340,8 +345,6 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 		m.stickers[id] = info
 		m.stickerSet[id] = setID
 	}
-	m.stickerMu.Unlock()
-	return out, nil
 }
 
 // stickerByID answers from the cache the last listed pack filled.
@@ -391,7 +394,7 @@ func (m *Manager) StickerPreview(ctx context.Context, id int64) (string, string,
 		if setID == 0 {
 			return "", "", humanError(err)
 		}
-		if _, rerr := m.Stickers(ctx, setID); rerr != nil {
+		if _, rerr := m.pickerDocuments(ctx, setID); rerr != nil {
 			return "", "", humanError(rerr)
 		}
 		fresh, ok := m.stickerByID(id)
@@ -442,7 +445,7 @@ func (m *Manager) refreshSticker(ctx context.Context, id int64) (MediaInfo, bool
 	if setID == 0 {
 		return MediaInfo{}, false
 	}
-	list, err := m.Stickers(ctx, setID)
+	list, err := m.pickerDocuments(ctx, setID)
 	if err != nil {
 		return MediaInfo{}, false
 	}
@@ -544,5 +547,8 @@ func (m *Manager) SendSticker(ctx context.Context, peerKey string, docID int64, 
 	// The send went through and the answer carried no message: the row says a
 	// sticker went, and the copy Telegram sends later takes its place.
 	stand := `{"sticker_id":` + strconv.FormatInt(docID, 10) + `}`
+	if info.Kind == "gif" {
+		return m.standInMessage(peerKey, randomID, "", "gif", "", 0), nil
+	}
 	return m.standInMessage(peerKey, randomID, "", "sticker", stand, 0), nil
 }

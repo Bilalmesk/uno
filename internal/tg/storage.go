@@ -21,7 +21,10 @@ func (m *Manager) mediaDir() (string, error) {
 // use of the returned path. Clear never waits behind an active player.
 func (m *Manager) AcquireMedia() func() {
 	m.mediaUse.RLock()
-	return m.mediaUse.RUnlock
+	return func() {
+		m.mediaUse.RUnlock()
+		m.maybeTrimMedia()
+	}
 }
 
 // CachedMedia is what this device holds of the media it fetched: the copies that
@@ -47,4 +50,29 @@ func (m *Manager) ClearCachedMedia() (mediacache.Stats, error) {
 		return mediacache.Stats{}, err
 	}
 	return mediacache.Clear(dir)
+}
+
+// Account for new bytes on writes, then check the directory on the first
+// download and per 16 MiB thereafter. Avoid work in the player or HTTP path.
+// A busy lease leaves the check due on the next release.
+func (m *Manager) maybeTrimMedia() {
+	const interval = 16 << 20
+	const budget = 1 << 30
+	n := m.mediaAdded.Load()
+	if n == 0 || (n < interval && m.mediaTrimStarted.Load()) || !m.mediaTrimming.CompareAndSwap(false, true) {
+		return
+	}
+	dir, err := m.mediaDir()
+	if err != nil {
+		m.mediaTrimming.Store(false)
+		return
+	}
+	m.mediaAdded.Swap(0)
+	m.mediaTrimStarted.Store(true)
+	go func() {
+		defer m.mediaTrimming.Store(false)
+		if err := mediacache.Trim(dir, budget, &m.mediaUse); errors.Is(err, mediacache.ErrInUse) {
+			m.mediaAdded.Add(interval)
+		}
+	}()
 }

@@ -75,6 +75,60 @@ const puppeteer = require('puppeteer-core');
     const title = () => page.$eval('#chatlist [data-peer="user:7"] .row-name', (el) => el.textContent);
     assert.equal(await title(), 'Private in First');
 
+    // The core can announce a new ready identity without reloading the page.
+    // The account button must follow the announcement immediately, just as it
+    // follows the initial login; re-announcing the same owner keeps the folder.
+    const presentation = await page.evaluate(() => {
+      const original = state.status;
+      const scope = 'a'.repeat(32);
+      const observe = () => [document.querySelector('#sidebar-name').textContent,
+        document.querySelector('#btn-me .sidebar-avatar').dataset.avatar, state.folder];
+      state.folder = 'unread';
+      window.__unoEvent('state', original, scope);
+      const same = observe();
+      window.__unoEvent('state', { ...original, self: { id: 31, first_name: 'Second Account' } }, scope);
+      const second = observe();
+      window.__unoEvent('state', original, scope);
+      return [same, second, observe()];
+    });
+    assert.deepEqual(presentation, [
+      ['First Account', 'user:30', 'unread'], ['Second Account', 'user:31', 'all'],
+      ['First Account', 'user:30', 'all'],
+    ], 'ready account button, avatar and default folder follow the current identity');
+
+    // A completed refresh belongs to the visit that requested it. Count only
+    // redundant fetches: both profiles deliberately use exactly the same fixture
+    // rows here. Returning to the original owner starts a new visit, not a retry.
+    const fetchCounts = await page.evaluate(async () => {
+      const original = state.status;
+      const scope = 'a'.repeat(32);
+      let release, snapshots = 0, hold = true;
+      const send = window.ipc.postMessage;
+      window.ipc.postMessage = raw => {
+        const {path} = JSON.parse(raw);
+        if (path === '/api/dialogs') snapshots++;
+        if (path === '/api/sync' && hold) {
+          hold = false;
+          release = () => send(raw);
+        } else send(raw);
+      };
+      try {
+        const oldRefresh = loadChats();
+        if (!release) throw new Error('Fixture failed to start sync');
+        window.__unoEvent('state', { ...original, self: { id: 31, first_name: 'Second Account' } }, scope);
+        window.__unoEvent('state', original, scope);
+        const beforeRelease = snapshots;
+        release();
+        await oldRefresh;
+        const afterRelease = snapshots;
+        await loadChats();
+        return [afterRelease - beforeRelease, snapshots - afterRelease];
+      } finally {
+        window.ipc.postMessage = send;
+      }
+    });
+    assert.deepEqual(fetchCounts, [0, 1], 'retired refresh adds no fetch; an ordinary current refresh fetches once');
+
     await page.click('#chatlist [data-peer="user:7"]');
     await page.waitForSelector('.msg');
     await page.type('#composer', 'Draft only for first account');

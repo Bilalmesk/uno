@@ -24,7 +24,9 @@ const check = (name, ok, detail) => results.push({ name, ok, detail: detail || '
 // ones do, and translating it would be the wrong fix rather than a missing one.
 const UNTRANSLATED_ON_PURPOSE = new Set(['1x']);
 
-const source = fs.readFileSync(SRC, 'utf8');
+// Both region scans use a bare closing brace as the end of a function.
+const normalizeLines = text => text.replace(/\r\n/g, '\n');
+const source = normalizeLines(fs.readFileSync(SRC, 'utf8'));
 
 // Every block that adds to the table: the literal and each Object.assign.
 const blocks = [];
@@ -206,9 +208,9 @@ check('the scan names a literal in every shape it claims to catch',
 // template literal inside a vault function may hold markup and ${...}
 // expressions, and it may not hold English words of its own once the
 // expressions and the tags are taken out.
-const vaultFunctions = () => {
+const vaultFunctions = (text) => {
   const found = [];
-  const lines = source.split('\n');
+  const lines = text.split('\n');
   for (let n = 0; n < lines.length; n++) {
     const sig = /^(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(/.exec(lines[n]) ||
       /^(?:const|let)\s+([A-Za-z0-9_$]+)\s*=\s*(?:async\s*)?\(/.exec(lines[n]);
@@ -257,7 +259,13 @@ function interpolatedEnglish(fn) {
   return found;
 }
 
-const vaultFns = vaultFunctions();
+const sample = ['function vaultA() {', '}', 'function other() {', '}', 'function vaultB() {', '}'];
+check('Vault boundaries survive Windows and Unix checkouts', ['\r\n', '\n'].every(eol => {
+  const regions = vaultFunctions(normalizeLines(sample.join(eol)));
+  return regions.length === 2 && regions[0].body === 'function vaultA() {\n}' && regions[1].name === 'vaultB';
+}));
+
+const vaultFns = vaultFunctions(source);
 check('the vault region was found', vaultFns.length >= 5, `${vaultFns.length} vault functions`);
 
 const interpolated = vaultFns.flatMap(interpolatedEnglish);

@@ -182,12 +182,25 @@ const CAPTURE = () => {
     await page.waitForFunction(() => !document.querySelector('#btn-mic').hidden, { timeout: 8000 });
     const uploads = () => page.evaluate(async () => (await (await fetch('/test/uploads')).json()).uploads);
 
+    await page.$eval('#confirm-voice', el => el.click());
+    await page.click('#btn-mic');
+    await page.waitForSelector('#voice-bar:not([hidden])');
+    await page.click('#voice-send');
+    await page.waitForSelector('#action-confirm[open]');
+    check('the microphone is released before confirmation',
+      await page.evaluate(() => window.__tracks.every(track => track.stopped)));
+    await page.click('#action-confirm-cancel');
+    check('declining a recorded note does not upload it', (await uploads()).length === 0);
+
     // 1. A voice note reaches the API, addressed to the chat it was recorded in.
     await page.click('#btn-mic');
     await page.waitForFunction(() => !document.querySelector('#voice-bar').hidden, { timeout: 6000 });
     await sleep(1200);
     await page.click('#voice-send');
     await page.waitForFunction(() => document.querySelector('#voice-bar').hidden, { timeout: 6000 });
+    await page.waitForSelector('#action-confirm[open]');
+    await page.click('#action-confirm-approve');
+    await page.$eval('#confirm-voice', el => el.click());
     await sleep(600);
     const first = await uploads();
     check('a voice note reaches the upload API', first.length === 1, `${first.length} upload(s)`);

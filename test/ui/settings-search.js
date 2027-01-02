@@ -107,6 +107,10 @@ const puppeteer = require('puppeteer-core');
       await page.keyboard.up('Control');
       await page.keyboard.sendCharacter(query);
     };
+    // One read. Focus lands synchronously when a result is activated, so a
+    // wait here would only hide the case this file exists to catch - the
+    // failing Arabic case was not a slow focus but a switch that was still
+    // disabled, and its case now waits for the switch instead.
     const focusedTab = () => page.evaluate(() => document.activeElement.id);
     const matches = ['settings-tab-storage', 'settings-tab-privacy', 'settings-tab-advanced'];
     const visibleTabIds = () => page.$$eval('.settings-tab:not([hidden])', tabs => tabs.map(tab => tab.id));
@@ -322,8 +326,115 @@ const puppeteer = require('puppeteer-core');
     const implicitFailures = [];
     const searchPosts = [];
     page.on('request', req => { if (req.method() === 'POST') searchPosts.push(new URL(req.url()).pathname); });
+    // A switch is disabled until the core has answered with its rules, and a
+    // disabled control cannot take focus: activating its result leaves focus on
+    // the row, which is correct behaviour and not what this case is about. So
+    // the case waits for the switch to be enabled before it takes the checked
+    // baseline and activates the result, and it fails on focus rather than on
+    // how long the rules took to arrive.
+    // The switches are disabled until the rules arrive, and that read has three
+    // terminal states: rules loaded and the switches enabled, rules failed with
+    // the panel's own line saying so, or still loading. Waiting for "enabled"
+    // collapses the other two into a timeout, and a failure mode that is a
+    // duration is one that gets explained away as flakiness. So the case waits
+    // for a terminal state and then asserts which one it is - on the failure
+    // path it fails quoting the app's own words.
+    // What the page actually looks like when the switch cannot be used. On a
+    // timeout this is printed, because "present but disabled" and "filtered out
+    // of the panel" are the same 10 seconds and different bugs.
+    const switchState = (id) => page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      const line = document.querySelector('#auto-download-status');
+      const input = document.querySelector('#settings-search');
+      return {
+        exists: !!el,
+        disabled: el ? !!el.disabled : null,
+        hidden: el ? !!el.closest('[hidden]') : null,
+        status: line ? line.textContent.trim() : '',
+        query: input ? input.value : '',
+      };
+    }, '#' + id);
+    const switchReady = async (id) => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await page.waitForFunction((sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return false;
+            if (!el.disabled) return true;
+            const line = document.querySelector('#auto-download-status');
+            return !!line && !!line.textContent.trim();
+          }, { timeout: 15000 }, '#' + id);
+          break;
+        } catch (err) {
+          const state = await switchState(id);
+          // A test may retry its own mistakes and never the app's. The retry is
+          // for a page a person could not have been looking at: a search box
+          // still holding text across a section boundary, which is what leaves
+          // the panel narrowed and the switch out of reach. If the panel
+          // reached its own terminal failure - it says so in its status line -
+          // that is the bug this case exists to catch, and retrying it would
+          // turn the one class of failure it was built to see into a green.
+          const harnessState = !!state.query.trim();
+          if (!harnessState || attempt === 1) {
+            throw new Error(`the ${id} switch never became usable: ` + JSON.stringify(state));
+          }
+          // Clear the filter and open the tab again rather than waiting longer:
+          // a longer wait makes the same failure slower and calls it fixed.
+          await page.evaluate(() => {
+            const input = document.querySelector('#settings-search');
+            if (input) {
+              input.value = '';
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          });
+          await visitStorage();
+        }
+      }
+      const state = await switchState(id);
+      assert.equal(state.disabled, false,
+        `the download rules did not load, so the switch cannot take focus: "${state.status}"`);
+    };
+    // A real visit to the tab the switches live on, before the case: the rules
+    // are read when the panel is visited, and a person reaches the switch by
+    // opening that panel rather than by being talked into a state by a harness.
+    const visitStorage = async () => {
+      // The harness owns this box. A query left in it narrows the panel, and a
+      // narrowed panel can hide the tab this function exists to open - so it is
+      // cleared here rather than left to whichever case ran before. A filter
+      // this file set is our mistake, not the app's.
+      await page.evaluate(() => {
+        const input = document.querySelector('#settings-search');
+        if (input && input.value) {
+          input.value = '';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+      const state = await page.evaluate(() => {
+        const tab = document.querySelector('#settings-tab-storage');
+        const input = document.querySelector('#settings-search');
+        return {
+          tabExists: !!tab,
+          tabHidden: tab ? !!(tab.hidden || tab.closest('[hidden]')) : null,
+          laidOut: tab ? tab.getClientRects().length > 0 : false,
+          query: input ? input.value : null,
+        };
+      });
+      if (!state.laidOut) {
+        // Two different bugs read the same way from a browser: a filter the
+        // harness left set, and a panel the app did not draw. The message says
+        // which, and carries what it looked at.
+        const why = state.query ? `the search box still held "${state.query}"`
+          : !state.tabExists ? 'the settings panel has no Storage tab'
+            : 'the Storage tab was in the panel but not laid out';
+        throw new Error(`the Storage tab could not be opened, so the switch was never reachable: ${why} ${JSON.stringify(state)}`);
+      }
+      await page.click('#settings-tab-storage');
+      await page.waitForSelector('#auto-download-videos', { visible: true });
+    };
     const implicitSearch = async lang => {
+      await visitStorage();
       for (const id of ['auto-download-videos', 'auto-download-voice']) {
+        await switchReady(id);
         const info = await page.$eval('#' + id, el => ({
           label: el.labels[0].textContent.trim(),
           implicit: !el.labels[0].hasAttribute('for') && el.labels[0].control === el,
@@ -397,9 +508,170 @@ const puppeteer = require('puppeteer-core');
     assert.equal((await results()).length, 0);
 
     await implicitSearch('ar');
-    assert.deepEqual(searchPosts, [], 'implicit label search sends no mutation');
+    // Search names as people type them: optional Arabic vowel marks need not
+    // be entered, and should not change the original label or its setting.
+    const peerLabel = await page.$eval('label[for="show-peer-id"] strong', el => el.textContent);
+    const peerBefore = await page.$eval('#show-peer-id', el => el.checked);
+    const plainPeerLabel = 'إظهار معرف المحادثة في الملف الشخصي';
+    for (const query of [plainPeerLabel, 'إظـهٰار معرف المحادثة في الملف الشخصي', 'إِظهار مُعرِّف المحادثة في الملف الشخصي']) {
+      await search(query);
+      const items = await results();
+      assert.deepEqual(items.map(item => item.id), ['show-peer-id'], 'Arabic query: ' + query);
+      assert.ok(items[0].text.includes(peerLabel), 'display the original translated label');
+      await page.keyboard.press('Enter');
+      assert.equal(await focusedTab(), 'show-peer-id');
+      assert.equal(await page.$eval('#show-peer-id', el => el.checked), peerBefore);
+    }
+    for (const letter of ['آ', 'أ', 'إ']) {
+      assert.equal(await page.evaluate(c => settingsSearchText(c), letter), letter);
+    }
+
+    // The marks the owner named alongside the vowel marks: maddah above, hamza
+    // above and hamza below. A query carrying them finds the label, and the mark
+    // is what is stripped - the letter it sat on is not, and a hamza that is a
+    // letter of its own still tells two words apart, which the loop above holds.
+    for (const [mark, name] of [['\u0653', 'maddah above'], ['\u0654', 'hamza above'], ['\u0655', 'hamza below']]) {
+      assert.equal(await page.evaluate(m => settingsSearchText('ه' + m), mark), 'ه',
+        name + ' is ignored and its letter is kept');
+      await search(plainPeerLabel.replace('ه', 'ه' + mark));
+      assert.deepEqual((await results()).map(item => item.id), ['show-peer-id'],
+        name + ' in a query still finds the label');
+    }
+    // The other direction: a label that carries the marks is still found by a
+    // plain query. The real labels are not changed for a test, so this is asked
+    // of the normalisation itself: the plain query has to be contained in the
+    // marked label, not only the other way round.
+    for (const [mark, name] of [['\u0653', 'maddah above'], ['\u0654', 'hamza above'], ['\u0655', 'hamza below']]) {
+      const contained = await page.evaluate(([plain, m]) => {
+        const marked = plain.replace('ه', 'ه' + m);
+        return settingsSearchText(marked).includes(settingsSearchText(plain));
+      }, [plainPeerLabel, mark]);
+      assert.equal(contained, true, 'a label carrying ' + name + ' is still found by the plain query');
+    }
+    await search(plainPeerLabel);
+    assert.deepEqual((await results()).map(item => item.id), ['show-peer-id'],
+      'the plain label still finds itself after the marks were added to the strip list');
+
+    // Compose before stripping residual marks so distinct letters stay distinct.
+    for (const [base, composed, name] of [
+      ['ا', 'آ', 'alef with maddah'],
+      ['ا', 'أ', 'alef with hamza above'],
+      ['ا', 'إ', 'alef with hamza below'],
+      ['و', 'ؤ', 'waw with hamza'],
+      ['ي', 'ئ', 'yeh with hamza'],
+    ]) {
+      const decomposed = composed.normalize('NFD');
+      assert.equal(await page.evaluate(c => settingsSearchText(c), decomposed),
+        await page.evaluate(c => settingsSearchText(c), composed),
+        'a decomposed ' + name + ' matches its composed spelling');
+      assert.notEqual(await page.evaluate(c => settingsSearchText(c), composed),
+        await page.evaluate(c => settingsSearchText(c), base),
+        name + ' stays distinct from the bare letter');
+    }
+    await search('إظهار محرك المحادثة في الملف الشخصي');
+    assert.deepEqual(await results(), [], 'different Arabic letters are not equivalent');
+
+    assert.deepEqual(searchPosts, [], 'searching never sends a mutation');
     assert.deepEqual(implicitFailures, [], 'implicit label searches must offer their real controls: ' + JSON.stringify(implicitFailures));
 
+
+    // Dot's reproduction, as a case rather than a story, run once per locale
+    // explicitly. The rules are held, so the switch is disabled; activating its
+    // result must leave focus on the highlighted row that holds that exact
+    // switch, because a disabled control cannot take focus. Once the rules land,
+    // the same activation focuses the switch. Neither activation may change what
+    // the switch says or send anything: a switch found by a search is not a
+    // switch the search is allowed to flip.
+    const rules = await (await fetch(new URL('/api/auto-download', process.argv[2]))).json();
+    const heldCase = async (locale) => {
+      const held = await browser.newPage();
+      await held.setViewport({ width: 390, height: 660 });
+      let releaseRules = null;
+      const heldPosts = [];
+      held.on('request', (req) => { if (req.method() === 'POST') heldPosts.push(new URL(req.url()).pathname); });
+      await held.setRequestInterception(true);
+      held.on('request', (req) => {
+        const url = new URL(req.url());
+        if (url.pathname === '/api/auto-download' && !releaseRules) {
+          // Hold the answer the switch is waiting for. Nothing about the page
+          // changes until the release below, which is the point.
+          releaseRules = () => req.continue();
+          return;
+        }
+        req.continue();
+      });
+      await held.goto(process.argv[2], { waitUntil: 'domcontentloaded' });
+      await held.waitForFunction(() => state.status?.state === 'ready');
+      // The locale is set here rather than inherited: this page shares storage
+      // with the cases above, and a held case that quietly ran in the other
+      // language would be a different case wearing this one's name.
+      await held.evaluate((l) => { LANG = l; applyLocale(); }, locale);
+      await held.evaluate(() => openSettingsAndExtras());
+      await held.waitForSelector('#settings-search', { visible: true });
+      await held.focus('#settings-search');
+      await held.keyboard.down('Control');
+      await held.keyboard.press('a');
+      await held.keyboard.up('Control');
+      await held.keyboard.sendCharacter('auto download videos');
+      await held.waitForFunction(() => !!document.querySelector('#settings-control-results [data-setting-control="auto-download-videos"]'));
+      const rowState = () => held.evaluate(() => {
+        const sw = document.querySelector('#auto-download-videos');
+        const row = sw && sw.closest('.setting-row');
+        const focusedRow = document.activeElement && document.activeElement.closest('.setting-row');
+        return {
+          checked: sw ? !!sw.checked : null,
+          disabled: sw ? !!sw.disabled : null,
+          highlighted: row ? row.dataset.settingsSearchTarget === '1' : null,
+          holdsThisSwitch: !!(row && row.contains(sw)),
+          sameRow: !!(row && focusedRow === row),
+          focusId: document.activeElement ? (document.activeElement.id || document.activeElement.className || document.activeElement.tagName) : '',
+        };
+      });
+      const before = await rowState();
+      assert.equal(before.disabled, true,
+        `${locale}: the switch is disabled until the rules arrive, which is the state this case needs`);
+      assert.equal(before.holdsThisSwitch, true, `${locale}: the row holding this switch is the one the search found`);
+      await held.keyboard.press('Enter');
+      const during = await rowState();
+      assert.notEqual(during.focusId, 'auto-download-videos',
+        `${locale}: a disabled switch cannot take focus, so the activation must not claim it did: ${during.focusId}`);
+      assert.equal(during.sameRow, true,
+        `${locale}: focus stays on the highlighted row holding this switch while it is disabled (focus was on ${during.focusId})`);
+      // The highlight is the row the search revealed, not any row that happens
+      // to hold a control: it is set when the result is activated, and it must
+      // land on the switch's own row rather than a neighbouring one.
+      assert.equal(during.highlighted, true,
+        `${locale}: the revealed row is the highlighted one, and it is the row holding this switch`);
+      assert.equal(during.checked, before.checked, `${locale}: finding a switch does not change what it says`);
+      assert.equal(releaseRules !== null, true, `${locale}: the rules request was held rather than answered`);
+      releaseRules();
+      await held.waitForFunction(() => {
+        const el = document.querySelector('#auto-download-videos');
+        return !!el && !el.disabled;
+      }, { timeout: 10000 });
+      // The baseline comes from the rules that were actually returned, read
+      // after they landed: before the release there is nothing to compare to,
+      // which is why the held state only asserts that it did not change.
+      const released = await rowState();
+      assert.equal(released.checked, !!rules.videos,
+        `${locale}: the switch shows the rule that was returned, not a default`);
+      await held.focus('#settings-search');
+      await held.keyboard.press('Enter');
+      const after = await rowState();
+      assert.equal(after.focusId, 'auto-download-videos',
+        `${locale}: once the rules have arrived the same activation focuses the switch`);
+      assert.equal(after.checked, released.checked, `${locale}: activating the switch through the search does not flip it`);
+      // Zero writes to the switch's own route across both activations. Opening
+      // the chat posts /api/read, which is the page marking the chat read and
+      // nothing to do with the switch, so the assertion is scoped to the route
+      // a flipped switch would use and names everything else it saw.
+      const switchWrites = heldPosts.filter((p) => p === '/api/auto-download');
+      assert.deepEqual(switchWrites, [],
+        `${locale}: activating the switch through a search must not write it; posts seen: ${heldPosts.join(', ') || 'none'}`);
+      await held.close();
+    };
+    await heldCase('en');
+    await heldCase('ar');
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS settings search: finds a section by a control label, counts what it found, ' +

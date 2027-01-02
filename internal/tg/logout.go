@@ -157,8 +157,11 @@ func (m *Manager) logout(ctx context.Context, endSession func(context.Context) e
 	m.mu.Lock()
 	m.self = nil
 	m.joinReview = nil
+	m.banReview = nil
+	m.adminReview = nil
 	m.phone = ""
 	m.codeHash = ""
+	m.codeBeginning = ""
 	// Stop granting local access at once, even while the client drains
 	// and the local database/files are being cleaned up.
 	m.state, m.err = StateNeedPhone, ""

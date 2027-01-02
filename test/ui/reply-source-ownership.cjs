@@ -64,7 +64,7 @@ module.exports=async function runReplySourceOwnership(browser, target){
    }else if(which==='failure'){
     await reply(asks[0],502,{error:'Synthetic temporary refusal'});await waitAsk(2);await reply(asks[1],502,{error:'Synthetic repeat refusal'});await pause(1700);assert.equal(asks.length,2);
     await revisit();await waitAsk(3);await reply(asks[2],200,preview);await pause(200);
-    const after=await snap();console.log('FAILURE bounded same visit then revisit recovery',JSON.stringify({after,asks:asks.length}));
+    const after=await snap();console.log('BOUNDED recovery after a failed source, same visit then revisit',JSON.stringify({after,asks:asks.length}));
     assert.equal(asks.length,3);assert.equal(after.text,text);return;
    }
    await reply(asks[0],200,preview);await pause(200);

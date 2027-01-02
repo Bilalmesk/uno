@@ -27,6 +27,12 @@ type supportReport struct {
 	// a relay was usable, how far the transport got and where it stopped. It is
 	// typed and manager-owned, not the process-wide log ring.
 	Calls diag.CallSnapshot `json:"calls"`
+	// Journal is how the local database writes its journal: "wal" when
+	// write-ahead logging took, "rollback" when SQLite refused it. It is in the
+	// report because rollback mode is the difference between a write that waits
+	// and a write that fails, and nothing else in the app could say which one a
+	// person is in.
+	Journal string `json:"journal"`
 }
 
 var (
@@ -77,6 +83,7 @@ func (s *Server) handleSupportReport(w http.ResponseWriter, r *http.Request) {
 		Build: build, Platform: platform, Connection: supportConnection(s.mgr.Status().State),
 		Operations: s.mgr.SupportOperations(),
 		Calls:      s.mgr.SupportCalls(),
+		Journal:    s.st.JournalMode(),
 	}
 	if dialogs, peers, err := s.st.SupportCounts(r.Context(), diag.SupportLimit); err == nil {
 		out.Counts = &supportCounts{Dialogs: dialogs, Peers: peers}

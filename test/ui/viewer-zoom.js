@@ -339,6 +339,57 @@ function serve() {
     const reopened = await zoom();
     check('the next photo opens fitted, not where the last one was left', reopened.scale === 1 && reopened.badgeHidden === true, JSON.stringify(reopened));
 
+    await page.click('#viewer-rotate');
+    await sleep(200);
+    const turned = await geometry();
+    check('rotate left fits the landscape image', turned.image.w > turned.image.h &&
+      turned.image.w <= turned.stage.w && turned.image.h <= turned.stage.h &&
+      turned.transform.includes('rotate(-90deg)'), JSON.stringify(turned));
+    await page.click('#viewer-in');
+    await page.click('#viewer-in');
+    await drag(5000, 5000, 11);
+    const rotatedPan = await geometry();
+    check('pan bounds follow the rotated axes', Math.abs(rotatedPan.edges.left) <= 1 &&
+      Math.abs(rotatedPan.edges.top) <= 1, JSON.stringify(rotatedPan));
+    await page.click('#viewer-out');
+    check('zoom out steps back', (await zoom()).scale === 1.5);
+    await page.click('#viewer-fit');
+    await sleep(200);
+    check('fit preserves rotation', (await zoom()).scale === 1 && (await geometry()).image.w === turned.image.w);
+    await page.setViewport({ width: 460, height: 720 });
+    await sleep(200);
+    const narrow = await geometry();
+    check('rotated image fits a narrow window', Math.abs(narrow.image.w - narrow.stage.w) <= 1 &&
+      Math.abs(narrow.image.w / narrow.image.h - 1.5) < .01, JSON.stringify(narrow));
+    await page.keyboard.down('Control');
+    await page.keyboard.press('r');
+    await page.keyboard.up('Control');
+    check('Ctrl+R turns left again', (await zoom()).transform.includes('rotate(-180deg)'));
+    await page.keyboard.press('Escape');
+    await page.setViewport({ width: 1200, height: 900 });
+    await openViewer();
+    check('rotation is local to the open image', !(await zoom()).transform);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('BracketRight');
+    await page.keyboard.press('NumpadMultiply');
+    await page.keyboard.up('Control');
+    check('desktop keyboard aliases both zoom in', (await zoom()).scale === 2);
+    await page.keyboard.press('0');
+    await sleep(200);
+    const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    await page.mouse.move(cx, cy + 120);
+    await page.mouse.wheel({ deltaY: -120 });
+    await sleep(200);
+    const anchored = await geometry();
+    check('wheel holds the point under the cursor', Math.abs(anchored.edges.top - anchored.edges.bottom + 120) <= 2,
+      JSON.stringify(anchored));
+    await page.mouse.down();
+    await page.mouse.move(cx, cy + 40, { steps: 5 });
+    await page.mouse.up();
+    const dragged = await geometry();
+    check('a real mouse drag pans without closing the viewer',
+      await page.$eval('#viewer', el => el.open) && Math.abs(dragged.edges.top - anchored.edges.top + 80) <= 1,
+      JSON.stringify(dragged));
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

@@ -33,23 +33,27 @@ const FORMS = [
   await page.waitForSelector('#app:not([hidden])', { timeout: 8000 });
   const startUrl = page.url();
 
+  const baseline = await page.evaluate(async () => ((await (await fetch('/api/stats')).json()).links || []).length);
   for (const form of FORMS) {
+    const handedOff = page.waitForResponse(r => r.url().endsWith('/api/open-link') &&
+      JSON.parse(r.request().postData()).url === form, {timeout: 8000});
     await page.evaluate((href) => {
       const a = document.createElement('a');
       a.href = href;
       a.textContent = href;
       a.id = 'link-probe';
       document.querySelector('#messages').appendChild(a);
+      // A history redraw can detach the probe between browser calls.
+      a.click();
     }, form);
-    await page.evaluate(() => { const a = document.querySelector('#link-probe'); if (a) a.click(); });
-    await new Promise((r) => setTimeout(r, 250));
+    await handedOff;
     check(`${form} stays inside the app`, page.url() === startUrl, page.url());
     await page.evaluate(() => { const a = document.querySelector('#link-probe'); if (a) a.remove(); });
   }
 
   const stats = await page.evaluate(async () => (await fetch('/api/stats')).json());
-  check('every Telegram link was handed to the core', (stats.links || []).length === FORMS.length,
-    String((stats.links || []).length));
+  check('every Telegram link was handed to the core', JSON.stringify((stats.links || []).slice(baseline)) === JSON.stringify(FORMS),
+    JSON.stringify((stats.links || []).slice(baseline)));
   check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
 
   await browser.close();

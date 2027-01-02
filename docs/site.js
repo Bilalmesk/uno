@@ -16,6 +16,11 @@ const previews = {
     alt: 'Uno’s Arabic interface, with the chat list on the right and messages laid out right to left.',
     caption: 'The Arabic interface mirrors the window, while mixed-language messages stay readable.',
   },
+  profile: {
+    image: 'assets/demo-profile.webp',
+    alt: 'A chat profile in Uno for a Telegram user, with Voice call and Video call buttons.',
+    caption: 'A person’s profile carries the two call buttons, and so does the chat header beside search.',
+  },
 };
 
 const controls = document.querySelector('.tour-controls');

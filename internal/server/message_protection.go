@@ -67,8 +67,10 @@ func (s *Server) handleMessageProtection(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		if s.protection == nil {
-			writeJSON(w, http.StatusOK, map[string]any{"states": map[string]string{},
-				"reason": "The app is not connected, so it cannot confirm these messages may be copied."})
+			// No connection is an unanswered question, not a verdict, and the page
+			// withholds on it. Nothing person-facing is written here: a sentence
+			// explaining the app's own inability is the app failing out loud.
+			writeJSON(w, http.StatusOK, map[string]any{"states": map[string]string{}})
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -81,8 +83,7 @@ func (s *Server) handleMessageProtection(w http.ResponseWriter, r *http.Request)
 		}
 		states, err := s.protection.ProtectionOfEach(ctx, peer, body.IDs, asked)
 		if err != nil {
-			writeJSON(w, http.StatusOK, map[string]any{"states": map[string]string{},
-				"reason": "The app could not confirm that these messages may be copied. Try again."})
+			writeJSON(w, http.StatusOK, map[string]any{"states": map[string]string{}})
 			return
 		}
 		out := make(map[string]string, len(states))
@@ -97,16 +98,14 @@ func (s *Server) handleMessageProtection(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if s.protection == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"state": store.ProtectionUnknown.String(),
-			"reason": "The app is not connected, so it cannot confirm this message may be copied."})
+		writeJSON(w, http.StatusOK, map[string]any{"state": store.ProtectionUnknown.String()})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	state, err := s.protection.ProtectionOf(ctx, peer, body.MsgID, body.Revision)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"state": store.ProtectionUnknown.String(),
-			"reason": "The app could not confirm that this message may be copied. Try again."})
+		writeJSON(w, http.StatusOK, map[string]any{"state": store.ProtectionUnknown.String()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"state": state.String()})

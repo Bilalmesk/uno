@@ -30,6 +30,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Require the default gate to fail without its browser or fixture
+        run: bash test/pre-push-prerequisites.sh
       # The browser check is the interface shards' job, not this one's: it is
       # slow, and a browser in every pull request is a cost with no extra
       # coverage.

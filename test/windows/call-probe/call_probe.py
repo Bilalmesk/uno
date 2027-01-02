@@ -92,6 +92,15 @@ def run_cases(app, expect_camera):
         return sorted(app.fixture.glob("call-probe-dial-*.json"))
 
     def open_call(video):
+        # The call buttons live in the chat header, and an account change retires
+        # the open conversation, so the header goes back to its list state and
+        # the buttons have no box. Reopen the chat the way a person would rather
+        # than assume the previous account's conversation survived - it must not
+        # survive, that is the rule the page now follows.
+        if js(cdp, "state.active !== 'user:1' || document.querySelector('#btn-voice-call').hidden"):
+            click(cdp, '#chatlist .row[data-peer="user:1"]')
+            await_(lambda: js(cdp, "state.active === 'user:1' && !document.querySelector('#btn-voice-call').hidden"),
+                   "chat did not reopen after the account changed", seconds=20)
         click(cdp, "#btn-video-call" if video else "#btn-voice-call")
         await_(lambda: js(cdp, "document.querySelector('#outgoing-call').open"),
                "call confirmation never opened", seconds=15)

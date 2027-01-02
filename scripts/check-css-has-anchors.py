@@ -252,12 +252,15 @@ def direct_only(argument):
     return bool(parts) and all(DIRECT_CHILD.fullmatch(p) and not list(has_ranges(p)) for p in parts)
 
 
-def check(root):
+def check(root, *, overrides=None):
     """Every problem the tree has. Returns (failures, warnings, row_count)."""
     failures, warnings = [], []
     row_count = 0
     for path in sorted(pathlib.Path(root).glob("web/static/" + CSS_FILES)):
-        text = path.read_text(encoding="utf-8")
+        # Self-tests can run alongside a build that embeds this stylesheet.
+        text = overrides.get(path) if overrides else None
+        if text is None:
+            text = path.read_text(encoding="utf-8")
         for start, selector in rules(text):
             clean = strip_comments(selector)
             if ":has(" not in clean.lower():
@@ -344,11 +347,7 @@ def main():
                 print(f"FAIL {name}: the mutation changed nothing, so it proves nothing")
                 bad += 1
                 continue
-            target.write_text(mutated, encoding="utf-8")
-            try:
-                found, noted, _ = check(args.root)
-            finally:
-                target.write_text(original, encoding="utf-8")
+            found, noted, _ = check(args.root, overrides={target: mutated})
             if "with its marker" in name or "positive control" in name:
                 if found or ("positive control" in name and not noted):
                     print(f"FAIL {name}: expected no failure and a direct-child warning, got {found}, {noted}")
@@ -366,13 +365,9 @@ def main():
         for label, shape in (("row class first", ".msg.probe-{}"),
                              ("row class second", ".probe-{}.msg")):
             additions = max(1, ROW_BUDGET - rows + 1)
-            target.write_text(original + "\n" + "\n".join(
-                shape.format(i) + ":has(> .probe) { color: red; }" for i in range(additions)),
-                encoding="utf-8")
-            try:
-                found, _, count = check(args.root)
-            finally:
-                target.write_text(original, encoding="utf-8")
+            extra = "\n".join(
+                shape.format(i) + ":has(> .probe) { color: red; }" for i in range(additions))
+            found, _, count = check(args.root, overrides={target: original + "\n" + extra})
             if not any("budget" in problem for problem in found) or count != rows + additions:
                 print(f"FAIL {label}: adding {additions} row selectors produced {count}, expected {rows + additions}")
                 bad += 1

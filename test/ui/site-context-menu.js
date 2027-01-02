@@ -401,6 +401,11 @@ async function testLanguage(context, root, lang, width, height) {
   await visible(HEADER_MENU);
   await page.evaluate(() => handleEvent('state', { ...state.status, self: { ...state.status.self, id: 88771 } }));
   await hidden(HEADER_MENU);
+  // The switch retired the conversation, so the composer and the header are off
+  // screen until a chat is open again. Reopen it instead of assuming the old one
+  // survived - the old one must not survive, that is the rule this branch added.
+  await page.evaluate(() => openPeer('user:1'));
+  await page.waitForSelector('#composer', { visible: true, timeout: 8000 });
 
   // A right-click in the composer is the field's own menu now: the engine's is
   // off, and a text field that answers nothing is worse than a browser menu.

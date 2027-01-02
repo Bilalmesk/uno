@@ -71,7 +71,9 @@ func buildMediaEngine() (*webrtc.MediaEngine, error) {
 // buildSettingEngine tunes ICE timeouts and network selection for direct calls.
 func buildSettingEngine() webrtc.SettingEngine {
 	se := webrtc.SettingEngine{}
-	se.SetICETimeouts(30*time.Second, 60*time.Second, 2*time.Second)
+	// Pion adds the disconnected and failed intervals. Give a silent
+	// relay about 20 seconds to recover without changing ICE policy.
+	se.SetICETimeouts(5*time.Second, 15*time.Second, 2*time.Second)
 	se.SetSrflxAcceptanceMinWait(0)
 	se.SetNetworkTypes([]webrtc.NetworkType{
 		webrtc.NetworkTypeUDP4,

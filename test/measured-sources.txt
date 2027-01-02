@@ -1,0 +1,4 @@
+# What a branch's tests measure, so a commit cannot carry the tests without the
+# code. One path and one marker per line, tab or space separated. Read by
+# scripts/check-measured-sources.py from the pre-commit hook and from a shell.
+web/static/app.js	resyncJournal

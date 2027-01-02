@@ -254,6 +254,7 @@ func TestLargeUploadRetiresWhileReadingRequest(t *testing.T) {
 func TestLargeUploadWaitingFileLeavesNothingWhenItGivesUp(t *testing.T) {
 	dir := t.TempDir()
 	stages := &uploadStages{}
+	t.Cleanup(stages.cancel)
 	fixture := &stagedUploadFixture{}
 	firstID := stageFixture(t, dir, stages, fixture, tg.SingleRequestUploadLimit+1)
 
@@ -291,6 +292,8 @@ func TestLargeUploadWaitingFileLeavesNothingWhenItGivesUp(t *testing.T) {
 	if held == nil || held.id != firstID {
 		t.Fatalf("the slot changed hands while a waiting request gave up: stage %v, want the first file %s", held, firstID)
 	}
+	stages.cancel()
+	noStageFiles(t, dir)
 }
 
 // A context cancelled before acquiring a free slot must never authorize a file.

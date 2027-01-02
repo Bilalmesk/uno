@@ -5,8 +5,10 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,6 +52,10 @@ type Server struct {
 	dir string
 	st  *store.Store
 	mgr *tg.Manager
+	// uploads is the same manager seen through the narrow interface the upload
+	// routes use. It is a separate field so a test can replace only this and
+	// drive the real handlers.
+	uploads uploadSender
 	// joinReq is the two join-request calls this server makes. A field rather
 	// than a direct call on mgr so the route's status contract can be driven by
 	// a fake: the mapping from an error to a status is user-visible, and it is
@@ -115,13 +121,15 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, search: st.SearchPeer, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, discussion: mgr, replySource: mgr, topics: mgr, pins: mgr, botCommands: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, mediaStreams: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, search: st.SearchPeer, mgr: mgr, uploads: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, discussion: mgr, replySource: mgr, topics: mgr, pins: mgr, botCommands: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, mediaStreams: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
 	s.mux.HandleFunc("POST /api/auth/phone", s.handlePhone)
+	s.mux.HandleFunc("POST /api/auth/qr", s.handleQRLogin)
 	s.mux.HandleFunc("POST /api/auth/code", s.handleCode)
 	s.mux.HandleFunc("POST /api/auth/password", s.handlePassword)
+	s.mux.HandleFunc("POST /api/auth/password/back", s.handlePasswordBack)
 	s.mux.HandleFunc("POST /api/auth/resend", s.handleResend)
 	s.mux.HandleFunc("POST /api/auth/call", s.handleCall)
 	s.mux.HandleFunc("POST /api/auth/signup", s.handleSignup)
@@ -137,6 +145,12 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/channel/join", s.handleChannelJoin)
 	s.mux.HandleFunc("GET /api/join-requests", s.handleJoinRequests)
 	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
+	s.mux.HandleFunc("POST /api/invites/create", s.handleCreateInvite)
+	s.mux.HandleFunc("GET /api/member-bans", s.handleBanMembers)
+	s.mux.HandleFunc("POST /api/member-bans", s.handleBanDecision)
+	s.mux.HandleFunc("POST /api/member-restrictions", s.handleRestrictMember)
+	s.mux.HandleFunc("GET /api/admin-rights", s.handleReviewAdmin)
+	s.mux.HandleFunc("POST /api/admin-rights", s.handleEditAdmin)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("POST /api/history/reload", s.handleHistoryReload)
@@ -147,8 +161,11 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/members", s.handlePeerMembers)
+	s.mux.HandleFunc("GET /api/admin-log", s.handleAdminLog)
 	s.mux.HandleFunc("GET /api/peer-profile/gifts", s.handleProfileGifts)
 	s.mux.HandleFunc("POST /api/peer-profile/block", s.handlePeerBlock)
+	s.mux.HandleFunc("POST /api/peer-profile/call-reminder", s.handleCallReminder)
+	s.mux.HandleFunc("POST /api/peer-profile/group-defaults", s.handleGroupDefaults)
 	s.mux.HandleFunc("POST /api/peer-profile/report", s.handlePeerReport)
 	s.mux.HandleFunc("POST /api/peer-profile/contact", s.handlePeerContactAdd)
 	s.mux.HandleFunc("GET /api/bot/intro", s.handleBotIntro)
@@ -207,6 +224,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/large-upload/send", s.handleLargeUploadSend)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/play", s.handlePlay)
+	s.mux.HandleFunc("POST /api/media-stop", s.handleMediaStop)
 	// Where a video was left, so closing the player or the app does not cost a place.
 	s.mux.HandleFunc("GET /api/playback", s.handlePlaybackPlace)
 	s.mux.HandleFunc("POST /api/playback", s.handlePlaybackPlace)
@@ -237,6 +255,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/media-b64", s.handleMediaBase64)
 	s.mux.HandleFunc("GET /api/emoji", s.handleEmoji)
 	s.mux.HandleFunc("GET /api/stickers", s.handleStickerPacks)
+	s.mux.HandleFunc("POST /api/sticker-search", s.handleStickerSearch)
+	s.mux.HandleFunc("POST /api/sticker-collection", s.handleStickerCollection)
 	s.mux.HandleFunc("GET /api/sticker-set", s.handleStickerSet)
 	s.mux.HandleFunc("GET /api/sticker", s.handleSticker)
 	s.mux.HandleFunc("POST /api/send-sticker", s.handleSendSticker)
@@ -368,6 +388,17 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.mgr.Status())
 }
 
+func (s *Server) handleQRLogin(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	image, err := s.mgr.QRLogin(ctx)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"image": image, "status": s.mgr.Status()})
+}
+
 func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Phone string `json:"phone"`
@@ -441,6 +472,20 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+func (s *Server) handlePasswordBack(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !readExactFields(http.MaxBytesReader(w, r.Body, 32), map[string]any{}) {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	status, ok := s.mgr.LeavePasswordStep()
+	if !ok {
+		http.Error(w, "sign-in step changed", http.StatusConflict)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
@@ -765,6 +810,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	var msgs []store.Message
 	var err error
 	var unreadAnchor int
+	// Both page directions must distinguish a fresh response from a fallback.
+	refreshFailed := false
+	refreshReason := ""
 	rawAround := r.URL.Query().Get("around")
 	oldestRefill := r.URL.Query().Get("oldest_refill") == "1"
 	if oldestRefill && (rawAround == "" || !validDialogActionPeer(peer) || r.URL.Query().Get("cached") == "1" || r.URL.Query().Get("linked") == "1" || r.URL.Query().Get("verify_access") == "1" || r.URL.Query().Get("after") != "") {
@@ -875,9 +923,18 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			defer cancel()
 			if fetched, ferr := history.HistoryAfter(ctx, peer, id, limit); ferr == nil {
 				msgs = fetched
-			} else if len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
-				fail(w, http.StatusBadGateway, ferr)
+			} else if r.Context().Err() != nil {
 				return
+			} else {
+				// A deletion can race the live request. Never return the
+				// pre-request snapshot or vouch for its continuity.
+				msgs, err = s.st.MessagesAfter(peer, id, limit)
+				refreshFailed = true
+				refreshReason = tg.HistoryFailureCategory(ctx, ferr)
+				if err == nil && len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
+					fail(w, http.StatusBadGateway, ferr)
+					return
+				}
 			}
 		}
 	} else if topic <= 0 {
@@ -887,11 +944,6 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	refreshFailed := false
-	// refreshReason says why the live page was not the one served. The window
-	// shows a rate limit or a slow answer as a wait, and says nothing at all
-	// about a view the reader already left, so neither reads as a failure.
-	refreshReason := ""
 	var nextBefore *int
 	rawAfterPresent := r.URL.Query().Get("after") != ""
 	if topic > 0 && rawAround == "" && !rawAfterPresent && (history == nil || history.Status().State != tg.StateReady) {
@@ -1110,26 +1162,25 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer  string `json:"peer"`
 		MaxID int    `json:"max_id"`
-		// Topic is the root message of the forum topic the reader is in, when
-		// they are in one. A topic's read state is its own on Telegram, so a
-		// topic read goes to messages.readDiscussion and the chat's marker is
-		// left alone. General (id 1) is the chat's own history and is not a
-		// thread: it takes the ordinary read.
-		Topic int `json:"topic"`
+		// Only an omitted topic permits a peer-wide read. An explicit
+		// null, zero or General must never fall back to that route.
+		Topic json.RawMessage `json:"topic"`
 	}
+	var topic int
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF ||
 		!validDialogActionPeer(req.Peer) || req.MaxID <= 0 || req.MaxID > 1<<31-1 ||
-		req.Topic < 0 || req.Topic > 1<<31-1 {
+		req.Topic != nil && (!strings.HasPrefix(req.Peer, "channel:") ||
+			json.Unmarshal(req.Topic, &topic) != nil || topic <= 1 || topic > 1<<31-1) {
 		fail(w, http.StatusBadRequest, errors.New("Select a chat and a valid Telegram message to mark as read."))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	mark := func() error {
-		if req.Topic > 1 {
-			return s.mgr.MarkReadTopic(ctx, req.Peer, req.Topic, req.MaxID)
+		if topic > 1 {
+			return s.mgr.MarkReadTopic(ctx, req.Peer, topic, req.MaxID)
 		}
 		return s.mgr.MarkRead(ctx, req.Peer, req.MaxID)
 	}
@@ -1430,13 +1481,14 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		tg.ForwardOptions
 		From string `json:"from"`
 		To   string `json:"to"`
 		IDs  []int  `json:"ids"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.From) || !validDialogActionPeer(req.To) || req.From == req.To || len(req.IDs) == 0 || len(req.IDs) > 100 {
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.From) || !validDialogActionPeer(req.To) || !req.Valid() || req.From == req.To || len(req.IDs) == 0 || len(req.IDs) > 100 {
 		fail(w, http.StatusBadRequest, errors.New("Select up to 100 messages and another chat to forward them to."))
 		return
 	}
@@ -1470,9 +1522,13 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	msgs, err := s.mgr.ForwardMessages(ctx, req.From, req.To, req.IDs)
+	msgs, err := s.mgr.ForwardMessages(ctx, req.From, req.To, req.IDs, req.ForwardOptions)
 	if err != nil {
 		messageActionFailure(w, err)
+		return
+	}
+	if req.ScheduleDate != 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"scheduled": len(req.IDs), "to": req.To, "schedule_date": req.ScheduleDate})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
@@ -1557,6 +1613,56 @@ func voiceWaveform(field string) ([]byte, error) {
 	return raw, nil
 }
 
+// uploadSender is the send side of an upload and the account it belongs to. It
+// is an interface at the narrowest point - the call the route makes - so the
+// two HTTP entry points can be driven by a fake. The choice of call, the peer,
+// the caption and the measured numbers are what the page depends on, and a
+// route that dropped one of them would otherwise pass every test around it.
+type uploadSender interface {
+	SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int, silent bool, waveform []byte) (store.Message, error)
+	SendVideo(ctx context.Context, peerKey, path, name, mime, caption string, duration, width, height int, silent bool) (store.Message, error)
+	SendFile(ctx context.Context, peerKey, path, name, mime, caption string, silent bool) (store.Message, error)
+	SupportGeneration() uint64
+	RecordSupport(generation uint64, op diag.SupportOperation, peer string, bytes int64, elapsed time.Duration, err error)
+}
+
+// uploadPlan is which manager call an upload makes, and with which measured
+// numbers. It is a plain value so the choice can be tested without a Telegram
+// client: the part of this route that changed for the video fix is exactly this
+// choice, and a video routed to the plain-file call is the bug it fixes.
+type uploadPlan struct {
+	kind     string
+	duration int
+	width    int
+	height   int
+}
+
+// planUpload decides which call an upload makes. Audio stays audio, a container
+// Telegram plays inline becomes a video with the numbers the composer measured,
+// and everything else stays a plain file - including a video mime whose numbers
+// did not survive, which the uploader then sends as a file rather than as
+// whatever Telegram guesses from the mime type.
+func planUpload(mime string, audio bool, duration, width, height int) uploadPlan {
+	if audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
+		return uploadPlan{kind: "audio", duration: duration}
+	}
+	if tg.VideoMime(mime) {
+		return uploadPlan{kind: "video", duration: duration, width: width, height: height}
+	}
+	return uploadPlan{kind: "file"}
+}
+
+// measuredSide keeps one side of a video only when it is a number the uploader
+// can lay a picture out with. Anything else is absent rather than passed on: a
+// negative or absurd size is not a measurement, and sending it would draw a
+// picture nobody measured.
+func measuredSide(value int) int {
+	if value <= 0 || value > tg.MaxVideoSide {
+		return 0
+	}
+	return value
+}
+
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+(1<<20))
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
@@ -1567,6 +1673,11 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	caption := r.FormValue("caption")
 	audio := r.FormValue("audio") == "1"
 	duration, _ := strconv.Atoi(r.FormValue("duration"))
+	// The composer measures a video's pixel size and duration from the file it
+	// is about to send, so Telegram can lay the message out. Absent numbers stay
+	// absent: the uploader reads them from the file rather than sending a zero.
+	width, _ := strconv.Atoi(r.FormValue("width"))
+	height, _ := strconv.Atoi(r.FormValue("height"))
 	// The recording's envelope, in the same one-byte-per-slice form Telegram
 	// uses. Refused rather than clamped when it is not that shape: a wave drawn
 	// from a malformed envelope would be a shape nothing measured.
@@ -1603,15 +1714,19 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
-	started, generation := time.Now(), s.mgr.SupportGeneration()
+	started, generation := time.Now(), s.uploads.SupportGeneration()
 	mime := mimeOf(header)
+	plan := planUpload(mime, audio, duration, measuredSide(width), measuredSide(height))
 	var msg store.Message
-	if audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
-		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration, silent, waveform)
-	} else {
-		msg, err = s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption, silent)
+	switch plan.kind {
+	case "audio":
+		msg, err = s.uploads.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, plan.duration, silent, waveform)
+	case "video":
+		msg, err = s.uploads.SendVideo(ctx, peer, tmp.Name(), header.Filename, mime, caption, plan.duration, plan.width, plan.height, silent)
+	default:
+		msg, err = s.uploads.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption, silent)
 	}
-	s.mgr.RecordSupport(generation, diag.SupportUpload, peer, header.Size, time.Since(started), err)
+	s.uploads.RecordSupport(generation, diag.SupportUpload, peer, header.Size, time.Since(started), err)
 	if err != nil {
 		s.recordUploadFailure(r, peer, header.Size, mimeOf(header), err)
 		failUpload(w, err)
@@ -1632,6 +1747,8 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 		DataB64  string `json:"data_b64"`
 		Audio    bool   `json:"audio"`
 		Duration int    `json:"duration"`
+		Width    int    `json:"width"`
+		Height   int    `json:"height"`
 		Silent   bool   `json:"silent"`
 		Waveform []byte `json:"waveform"`
 	}
@@ -1679,14 +1796,18 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
-	started, generation := time.Now(), s.mgr.SupportGeneration()
+	started, generation := time.Now(), s.uploads.SupportGeneration()
 	var msg store.Message
-	if req.Audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
-		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration, req.Silent, req.Waveform)
-	} else {
-		msg, err = s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Silent)
+	plan := planUpload(mime, req.Audio, req.Duration, measuredSide(req.Width), measuredSide(req.Height))
+	switch plan.kind {
+	case "audio":
+		msg, err = s.uploads.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, plan.duration, req.Silent, req.Waveform)
+	case "video":
+		msg, err = s.uploads.SendVideo(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, plan.duration, plan.width, plan.height, req.Silent)
+	default:
+		msg, err = s.uploads.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Silent)
 	}
-	s.mgr.RecordSupport(generation, diag.SupportUpload, req.Peer, int64(len(raw)), time.Since(started), err)
+	s.uploads.RecordSupport(generation, diag.SupportUpload, req.Peer, int64(len(raw)), time.Since(started), err)
 	if err != nil {
 		s.recordUploadFailure(r, req.Peer, int64(len(raw)), mime, err)
 		failUpload(w, err)
@@ -1806,12 +1927,20 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := MediaID(peer, msgID)
+	// Every play carries a token of its own. A close names the play it ends, so
+	// a close that arrives after the same video was reopened cannot stop the
+	// fetch the new play is reading from.
+	play, err := playToken()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, errors.New("could not prepare a link for that media"))
+		return
+	}
 	// A file that is watched is answered before it is whole: the address, the
 	// length and what is already here. The media server reads the rest out of
 	// the fetch as it lands, and waits for a byte that has not landed yet
 	// instead of reporting the end of the file.
 	if streams := s.streamManager(); streams != nil {
-		if live, serr := streams.OpenStream(peer, msgID); serr == nil {
+		if live, serr := streams.OpenStream(peer, msgID, play); serr == nil {
 			s.stream.RegisterGrowing(id, stream.Growing{
 				Size:   live.Size(),
 				Mime:   live.Mime(),
@@ -1824,7 +1953,7 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"url": url, "mime": live.Mime(), "size": live.Size(),
-				"present": live.Present(), "streaming": true,
+				"present": live.Present(), "streaming": true, "play": play,
 			})
 			return
 		}
@@ -1848,13 +1977,57 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, errors.New("could not prepare a link for that media"))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"url": url, "mime": mime, "size": size})
+	writeJSON(w, http.StatusOK, map[string]any{"url": url, "mime": mime, "size": size, "play": play})
+}
+
+// handleMediaStop stops the fetch behind a player that has closed.
+//
+// Playing a video pulls the whole file, so a person who closes the player at ten
+// seconds should not be paying for the rest of it. The bytes that already landed
+// stay in the cache, so opening the same video again carries on from there. A
+// page that dies without saying anything is bounded by the stream's own lifetime
+// instead, so a stop that depends on the page is never the only stop.
+func (s *Server) handleMediaStop(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Peer  string `json:"peer"`
+		MsgID int    `json:"msg_id"`
+		Play  string `json:"play"`
+	}
+	if err := decode(r, &body); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if body.Peer == "" || body.MsgID <= 0 {
+		fail(w, http.StatusBadRequest, errors.New("peer and msg_id are required"))
+		return
+	}
+	streams := s.streamManager()
+	if streams == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"stopped": false})
+		return
+	}
+	// The play token is what makes this a stop for one play rather than for
+	// whatever is under that key now.
+	present, stopped := streams.PauseStream(body.Peer, body.MsgID, body.Play)
+	writeJSON(w, http.StatusOK, map[string]any{"stopped": stopped, "present": present})
+}
+
+// playToken is the identity of one play. Without randomness there is no token,
+// and a stop that cannot name its play is not a stop worth having, so the
+// caller fails rather than handing out an unnamed play.
+func playToken() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }
 
 // mediaStreamManager is the one call the playback route makes to start a fetch
-// that answers before the file is whole.
+// that answers before the file is whole, and the one it makes to stop it.
 type mediaStreamManager interface {
-	OpenStream(peerKey string, msgID int) (*tg.MediaStream, error)
+	OpenStream(peerKey string, msgID int, play string) (*tg.MediaStream, error)
+	PauseStream(peerKey string, msgID int, play string) (int64, bool)
 }
 
 // streamManager is the fetch this server starts media through.
@@ -2101,15 +2274,80 @@ func stickerID(raw string) (int64, bool) {
 	return id, err == nil && id > 0 && strconv.FormatInt(id, 10) == raw
 }
 
+func (s *Server) handleStickerCollection(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"`
+		Doc    string `json:"doc"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	id, valid := stickerID(req.Doc)
+	switch req.Action {
+	case "clear-recent":
+		valid = req.Doc == ""
+	case "favorite", "unfavorite", "remove-gif":
+	default:
+		valid = false
+	}
+	if !valid {
+		fail(w, http.StatusBadRequest, errors.New("invalid collection action"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	if err := s.mgr.ChangePickerCollection(ctx, req.Action, id); err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrStickerNotLoaded) {
+			status = http.StatusConflict
+		}
+		if errors.Is(err, tg.ErrUploadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleStickerSet(w http.ResponseWriter, r *http.Request) {
-	set, ok := stickerID(r.URL.Query().Get("set"))
-	if !ok {
+	q := r.URL.Query()
+	set, ok := stickerID(q.Get("set"))
+	collection, known := map[string]int64{"recent": tg.RecentStickers, "favorites": tg.FavoriteStickers, "gifs": tg.SavedGIFs}[q.Get("collection")]
+	if (q.Has("collection") && (!known || q.Has("set") || len(q["collection"]) != 1)) || (!known && (!ok || len(q["set"]) != 1)) {
 		fail(w, http.StatusBadRequest, errors.New("a sticker pack is required"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	stickers, err := s.mgr.Stickers(ctx, set)
+	var stickers []tg.MediaInfo
+	var err error
+	if known {
+		stickers, err = s.mgr.PickerCollection(ctx, collection)
+	} else {
+		stickers, err = s.mgr.Stickers(ctx, set)
+	}
+	writeStickerResults(w, stickers, err)
+}
+
+func (s *Server) handleStickerSearch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Query string `json:"query"`
+		Emoji string `json:"emoji"`
+		Lang  string `json:"lang"`
+	}
+	if decode(r, &req) != nil || (strings.TrimSpace(req.Query) == "" && strings.TrimSpace(req.Emoji) == "") || len(req.Query)+len(req.Emoji) > 512 || (req.Lang != "en" && req.Lang != "ar") {
+		fail(w, http.StatusBadRequest, errors.New("invalid sticker search"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	stickers, err := s.mgr.SearchStickers(ctx, req.Query, req.Emoji, req.Lang)
+	writeStickerResults(w, stickers, err)
+}
+
+func writeStickerResults(w http.ResponseWriter, stickers []tg.MediaInfo, err error) {
 	if err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, tg.ErrUploadOffline) {

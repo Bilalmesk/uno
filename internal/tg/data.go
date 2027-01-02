@@ -20,11 +20,13 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/downloader"
 	dialogquery "github.com/gotd/td/telegram/query/dialogs"
+	"github.com/gotd/td/telegram/thumbnail"
 	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
 	"uno/internal/diag"
+	"uno/internal/media"
 	"uno/internal/store"
 )
 
@@ -61,13 +63,10 @@ type MediaInfo struct {
 	Description string `json:"description,omitempty"`
 	ThumbType   string `json:"thumb_type,omitempty"`
 	PreviewType string `json:"preview_type,omitempty"`
-	// MiniThumb is Telegram's stripped preview: the few hundred bytes the photo
-	// carries inside the message itself, a JPEG header and tail with the middle
-	// missing. It is not a picture to show, it is a picture to blur - and it is
-	// the only thing that can be painted before any request is made, which is
-	// what a photo placeholder needs. Most photos carry one; the ones that do
-	// not keep the plain placeholder.
+	// MiniThumb is a complete JPEG for the browser, expanded once on ingestion.
 	MiniThumb []byte `json:"minithumb,omitempty"`
+	// Outline is the path data of Telegram's compact vector thumbnail.
+	Outline string `json:"outline,omitempty"`
 	// Missing marks a media Telegram named but did not send: an empty photo, an
 	// empty document, an empty webpage. The page draws a card that says what it
 	// was instead of a blank line, and the log says which shape arrived.
@@ -1292,9 +1291,7 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		// pulled the whole picture. A tall size is exactly what a tall row wants.
 		underKind, underArea := "", 0
 		for _, size := range ph.Sizes {
-			if stripped, ok := size.(*tg.PhotoStrippedSize); ok && stripped != nil && len(stripped.Bytes) > 0 {
-				info.MiniThumb = stripped.Bytes
-			}
+			info.embeddedPreview(size)
 			kind, w, h, _ := downloadedPhotoSize(size)
 			if kind == "" {
 				continue
@@ -1357,9 +1354,9 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			Mime:       doc.MimeType,
 		}
 		for _, t := range doc.Thumbs {
-			if kind, _, _, _ := downloadedPhotoSize(t); kind != "" {
+			info.embeddedPreview(t)
+			if kind, _, _, _ := downloadedPhotoSize(t); info.ThumbType == "" && kind != "" {
 				info.ThumbType = kind
-				break
 			}
 		}
 		kind := "file"
@@ -2268,7 +2265,7 @@ var ErrUploadNotSubmitted = errors.New("attachment was not submitted to the chat
 // SendFile uploads a local file and sends it to a chat. A silent send asks
 // Telegram to deliver it silently, the same request flag a text send sets.
 func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string, silent bool) (store.Message, error) {
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, false, 0, silent, nil)
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, uploadShape{}, silent, nil)
 }
 
 // SendAudio uploads an audio file and asks Telegram to treat it as a music
@@ -2280,10 +2277,112 @@ func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, capt
 	} else if duration > 86400 {
 		duration = 86400
 	}
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, true, duration, silent, waveform)
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, uploadShape{audio: true, duration: duration, waveform: waveform}, silent, nil)
 }
 
-func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int, silent bool, waveform []byte) (store.Message, error) {
+// uploadSession snapshots the account an upload belongs to and returns a guard
+// that answers whether it is still that account. A video is admitted under this
+// snapshot, probed against the caller's context, and re-checked before the
+// bytes are staged and again at settlement - so an account that was retired or
+// switched while the file was being measured cannot leave a stale upload
+// behind, and the outcome is recorded against the account it started under.
+func (m *Manager) uploadSession(ctx context.Context) (*telegram.Client, func() bool) {
+	m.mu.Lock()
+	client, self, epoch, run := m.client, m.self, m.vaultScanEpoch, m.runContext
+	ready := m.state == StateReady && m.logoutCleanup == 0
+	m.mu.Unlock()
+	if !ready || client == nil || self == nil || self.ID <= 0 || run == nil || run.Err() != nil || ctx.Err() != nil {
+		return nil, func() bool { return false }
+	}
+	current := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return ctx.Err() == nil && run.Err() == nil && m.runContext != nil && m.runContext.Err() == nil &&
+			m.client == client && m.self == self && m.vaultScanEpoch == epoch &&
+			m.state == StateReady && m.logoutCleanup == 0
+	}
+	return client, current
+}
+
+// VideoMime reports whether Telegram can play these bytes inline. The set is
+// the same one the composer previews, and it is the whole set that gets a video
+// attribute: a container Telegram cannot play would be worse as a video than as
+// a file.
+func VideoMime(mime string) bool {
+	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "video/mp4", "video/webm", "video/ogg":
+		return true
+	}
+	return false
+}
+
+// VideoSizeBounds are the widest and tallest a video may declare. Telegram
+// lays the message out from these numbers, so an implausible one is refused
+// rather than clamped: a clamped size is a picture nobody measured.
+const (
+	MaxVideoSide = 16384
+	MaxVideoSecs = 86400
+)
+
+// SendVideo uploads a video and tells Telegram it is one. Telegram classifies
+// an upload by its document attributes, not by its mime type: a video sent with
+// only a filename attribute is stored and shown as an animation, which is why a
+// video used to arrive looking like a GIF. The pixel size comes from the caller
+// when the composer measured it, and from the file itself when it did not.
+func (m *Manager) SendVideo(ctx context.Context, peerKey, path, name, mime, caption string, duration, width, height int, silent bool) (store.Message, error) {
+	if duration < 0 {
+		duration = 0
+	} else if duration > MaxVideoSecs {
+		duration = MaxVideoSecs
+	}
+	_, current := m.uploadSession(ctx)
+	if !current() {
+		return store.Message{}, ErrUploadOffline
+	}
+	if !videoSizePlausible(width, height) {
+		width, height = 0, 0
+		// The caller's context, not a background one: the probe runs before the
+		// upload is admitted, and a cancelled send must not wait for a file walk.
+		if probed, err := media.ProbeMP4Context(ctx, path); err == nil {
+			width, height = probed.Width, probed.Height
+			if duration == 0 {
+				duration = probed.Duration
+			}
+		}
+	}
+	// The file's own duration goes through the same clamp as the composer's: a
+	// container can state a number Telegram will not accept, and the probe is
+	// the path that would carry it straight past the check above.
+	if duration < 0 {
+		duration = 0
+	} else if duration > MaxVideoSecs {
+		duration = MaxVideoSecs
+	}
+	// The account that admitted the upload has to still be the account sending
+	// it: the probe reads a file and an account switch can happen inside that.
+	if !current() {
+		return store.Message{}, ErrUploadNotSubmitted
+	}
+	if !videoSizePlausible(width, height) {
+		// No size to lay the video out with. Sending the video attribute with a
+		// zero size would draw a squashed picture, so the file goes as a plain
+		// document and the miss is recorded. DocumentAttributeAnimated is never
+		// sent: the fix for a video that looked like a GIF cannot be a path that
+		// makes one.
+		diag.Warnf(diag.OpUpload, peerKey, "video with no readable size sent as a file (mime %s)", mime)
+		return m.sendUpload(ctx, peerKey, path, name, mime, caption, uploadShape{document: true}, silent, current)
+	}
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption,
+		uploadShape{video: true, duration: duration, width: width, height: height}, silent, current)
+}
+
+// videoSizePlausible reports whether both sides are a size Telegram can lay a
+// video out with.
+func videoSizePlausible(width, height int) bool {
+	return width > 0 && height > 0 && width <= MaxVideoSide && height <= MaxVideoSide
+}
+
+func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, shape uploadShape, silent bool, allowed func() bool) (store.Message, error) {
 	// Before anything is uploaded: a caption over the ceiling costs the whole
 	// file and is refused by Telegram only after it arrives.
 	if err := ValidCaption(caption); err != nil {
@@ -2298,7 +2397,28 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
 	}
-	return m.sendFile(ctx, fileSend{client: client, target: ip, peer: peerKey, path: path, name: name, mime: mime, caption: caption, audio: audio, silent: silent, duration: duration, waveform: waveform})
+	return m.sendFile(ctx, fileSend{client: client, target: ip, peer: peerKey, path: path, name: name, mime: mime, caption: caption, shape: shape, silent: silent, allowed: allowed})
+}
+
+// uploadShape says how Telegram should classify an upload. Every field here is
+// something measured: a duration the recorder timed, a size read from the file.
+// Telegram classifies by attribute, so a video with no video attribute is an
+// animation, and that is the whole bug this type exists to prevent.
+type uploadShape struct {
+	audio bool
+	video bool
+	// document forces the bytes to travel as a file. A video whose size nothing
+	// could measure has no video attribute to send and must not be left to
+	// Telegram's mime guess, which is what classified it as an animation in the
+	// first place: ForceFile makes it a file, which is the only honest outcome
+	// when the layout numbers are missing.
+	document bool
+	duration int
+	width    int
+	height   int
+	// waveform is the envelope this device measured while recording, in the same
+	// one-byte-per-slice form Telegram uses, so the other side gets a real shape.
+	waveform []byte
 }
 
 type fileSend struct {
@@ -2308,12 +2428,11 @@ type fileSend struct {
 	peer, path, name, mime, caption string
 	allowed                         func() bool
 	size                            int64
-	document, audio                 bool
+	document                        bool
 	silent                          bool
-	duration                        int
-	// waveform is the envelope this device measured while recording, in the same
-	// one-byte-per-slice form Telegram uses, so the other side gets a real shape.
-	waveform []byte
+	// shape is how Telegram should classify these bytes. Audio and video each
+	// need their own attribute; a document with neither is a plain file.
+	shape uploadShape
 }
 
 // attachmentBasename keeps only the selected filename. Callers can supply
@@ -2376,23 +2495,34 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 	}
 	var media tg.InputMediaClass
 	kind := "document"
-	if !req.document && !req.audio && strings.HasPrefix(req.mime, "image/") && req.mime != "image/gif" {
+	forcedFile := req.document || req.shape.document
+	if !forcedFile && !req.shape.audio && !req.shape.video && strings.HasPrefix(req.mime, "image/") && req.mime != "image/gif" {
 		media = &tg.InputMediaUploadedPhoto{File: file}
 		kind = "photo"
 	} else {
 		attrs := []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: req.name}}
-		if req.audio {
-			track := &tg.DocumentAttributeAudio{Duration: req.duration}
-			if len(req.waveform) > 0 {
-				track.Waveform = req.waveform
+		if req.shape.audio {
+			track := &tg.DocumentAttributeAudio{Duration: req.shape.duration}
+			if len(req.shape.waveform) > 0 {
+				track.Waveform = req.shape.waveform
 			}
 			if title := strings.TrimSuffix(req.name, filepath.Ext(req.name)); title != "" {
 				track.SetTitle(title)
 			}
 			attrs = append(attrs, track)
 		}
+		if req.shape.video {
+			// Streaming and the real pixel size are what make Telegram treat the
+			// file as a playable video instead of an animation.
+			attrs = append(attrs, &tg.DocumentAttributeVideo{
+				Duration:          float64(req.shape.duration),
+				W:                 req.shape.width,
+				H:                 req.shape.height,
+				SupportsStreaming: true,
+			})
+		}
 		media = &tg.InputMediaUploadedDocument{
-			File: file, MimeType: req.mime, ForceFile: req.document, Attributes: attrs,
+			File: file, MimeType: req.mime, ForceFile: forcedFile, Attributes: attrs,
 		}
 	}
 	if !canSend() {
@@ -2422,11 +2552,18 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 		return sm, nil
 	}
 	info := `{"name":` + strconv.Quote(req.name) + `,"mime":` + strconv.Quote(req.mime)
-	if req.audio {
+	if req.shape.audio {
 		kind = "audio"
-		if req.duration > 0 {
-			info += `,"duration":` + strconv.Itoa(req.duration)
+		if req.shape.duration > 0 {
+			info += `,"duration":` + strconv.Itoa(req.shape.duration)
 		}
+	}
+	if req.shape.video {
+		kind = "video"
+		if req.shape.duration > 0 {
+			info += `,"duration":` + strconv.Itoa(req.shape.duration)
+		}
+		info += `,"w":` + strconv.Itoa(req.shape.width) + `,"h":` + strconv.Itoa(req.shape.height)
 	}
 	info += "}"
 	return m.standInMessage(req.peer, randomID, req.caption, kind, info, 0), nil
@@ -2898,6 +3035,7 @@ func (m *Manager) mediaFileRevision(ctx context.Context, peerKey string, msgID i
 	}
 	mime := mimeFor(info, path, thumb)
 	_ = m.st.SetMediaPath(cacheID, path, mime, size)
+	m.mediaAdded.Add(size)
 	return path, mime, nil
 }
 
@@ -3483,6 +3621,23 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 // Now is used by the UI for relative timestamps.
 func Now() time.Time { return time.Now() }
 
+// Only inline, bounded Telegram data belongs here. A downloadable thumbnail
+// may precede or follow these constructors in the same list.
+func (info *MediaInfo) embeddedPreview(size tg.PhotoSizeClass) {
+	switch t := size.(type) {
+	case *tg.PhotoStrippedSize:
+		if t != nil && len(t.Bytes) > 3 && len(t.Bytes) <= 4096 && t.Bytes[1] != 0 && t.Bytes[2] != 0 {
+			if jpeg, err := thumbnail.Expand(t.Bytes); err == nil {
+				info.MiniThumb = jpeg
+			}
+		}
+	case *tg.PhotoPathSize:
+		if t != nil && len(t.Bytes) > 0 && len(t.Bytes) <= 4096 {
+			info.Outline = string(thumbnail.DecodePath(t.Bytes))
+		}
+	}
+}
+
 // withPhotoFields fills what a thumbnail fetch needs from a Telegram photo. A
 // link preview's picture travels exactly the way a photo message's does, so
 // /api/media-b64 and fileLocation already know what to do with these fields
@@ -3497,6 +3652,7 @@ func withPhotoFields(info MediaInfo, ph *tg.Photo) MediaInfo {
 	info.DC = ph.DCID
 	previewArea := 0
 	for _, size := range ph.Sizes {
+		info.embeddedPreview(size)
 		kind, w, h, bytes := downloadedPhotoSize(size)
 		if kind == "" {
 			continue

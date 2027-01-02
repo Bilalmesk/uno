@@ -32,7 +32,7 @@ const body = '<b>Plain text, not markup</b>';
       assert.doesNotMatch(await page.$eval('#walkthrough', el => el.textContent), /Meet the demo contacts/);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.equal(await page.$eval('.hero-shot img', el => el.naturalWidth), 1440);
-      for (const [view, image] of [['vault', 'vault'], ['arabic', 'arabic'], ['chats', 'chat']]) {
+      for (const [view, image] of [['vault', 'vault'], ['arabic', 'arabic'], ['profile', 'profile'], ['chats', 'chat']]) {
         const sel = '[data-preview="' + view + '"]';
         await page.focus(sel);
         await page.keyboard.press('Enter');

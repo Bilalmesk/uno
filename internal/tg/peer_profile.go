@@ -2,11 +2,13 @@ package tg
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/gotd/td/tg"
@@ -19,21 +21,23 @@ var ErrPeerProfileUnavailable = errors.New("Chat profile is unavailable.")
 // PeerProfile is a display-only projection, never a raw Telegram envelope or
 // store.Peer. Only a confirmed positive member-count hint is persisted.
 type PeerProfile struct {
-	Peer     string `json:"peer"`
-	Kind     string `json:"kind"`
-	Name     string `json:"name"`
-	Username string `json:"username,omitempty"`
-	About    string `json:"about,omitempty"`
-	Phone    string `json:"phone,omitempty"`
-	Contact  bool   `json:"contact,omitempty"`
-	Mutual   bool   `json:"mutual,omitempty"`
+	GroupDefaults *GroupDefaults `json:"group_defaults,omitempty"`
+	Peer          string         `json:"peer"`
+	Kind          string         `json:"kind"`
+	Name          string         `json:"name"`
+	Username      string         `json:"username,omitempty"`
+	About         string         `json:"about,omitempty"`
+	Phone         string         `json:"phone,omitempty"`
+	Contact       bool           `json:"contact,omitempty"`
+	Mutual        bool           `json:"mutual,omitempty"`
 	// Blocked is whether this account has blocked the user, as Telegram's own
 	// UserFull reported it. Only live reads know it; a cached profile is false.
-	Blocked     bool `json:"blocked,omitempty"`
-	Verified    bool `json:"verified,omitempty"`
-	Avatar      bool `json:"avatar,omitempty"`
-	MemberCount *int `json:"member_count,omitempty"`
-	OnlineCount *int `json:"online_count,omitempty"`
+	Blocked     bool              `json:"blocked,omitempty"`
+	Verified    bool              `json:"verified,omitempty"`
+	Avatar      bool              `json:"avatar,omitempty"`
+	MemberCount *int              `json:"member_count,omitempty"`
+	OnlineCount *int              `json:"online_count,omitempty"`
+	GroupCall   *ProfileGroupCall `json:"group_call,omitempty"`
 	// PeerID is the peer's numeric Telegram id as a decimal string (64-bit ids
 	// lose precision as JS numbers). Only the local "Show peer ID in profile"
 	// setting displays it; the access hash is never part of the projection.
@@ -45,6 +49,61 @@ type peerProfileRPC interface {
 	UsersGetFullUser(context.Context, tg.InputUserClass) (*tg.UsersUserFull, error)
 	MessagesGetFullChat(context.Context, int64) (*tg.MessagesChatFull, error)
 	ChannelsGetFullChannel(context.Context, tg.InputChannelClass) (*tg.MessagesChatFull, error)
+}
+
+// ProfileGroupCall contains display facts only. Never project an input call,
+// its access hash, stream DC, participants or transport parameters.
+type ProfileGroupCall struct {
+	Title        string `json:"title,omitempty"`
+	Participants int    `json:"participants"`
+	Scheduled    int    `json:"scheduled,omitempty"`
+	Reminder     *bool  `json:"reminder,omitempty"`
+	Revision     string `json:"revision,omitempty"`
+	ref          *tg.InputGroupCall
+}
+
+type groupCallReader interface {
+	PhoneGetGroupCall(context.Context, *tg.PhoneGetGroupCallRequest) (*tg.PhoneGroupCall, error)
+}
+
+// Reading a group profile must never join the call or set up ICE. Only ask
+// for metadata, leaving time for the profile to succeed if this read stalls.
+func profileGroupCall(ctx context.Context, api peerProfileRPC, info interface {
+	GetCall() (tg.InputGroupCallClass, bool)
+}) *ProfileGroupCall {
+	raw, present := info.GetCall()
+	ref, _ := raw.(*tg.InputGroupCall)
+	reader, ok := api.(groupCallReader)
+	if !ok || !present || ref == nil || ref.ID == 0 || ref.AccessHash == 0 || ctx.Err() != nil {
+		return nil
+	}
+	const budget = 1500 * time.Millisecond
+	if until, ok := ctx.Deadline(); ok && time.Until(until) < budget+250*time.Millisecond {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	result, err := reader.PhoneGetGroupCall(ctx, &tg.PhoneGetGroupCallRequest{Call: ref, Limit: 0})
+	if err != nil || ctx.Err() != nil || result == nil {
+		return nil
+	}
+	call, _ := result.Call.(*tg.GroupCall)
+	if call == nil || call.ID != ref.ID || call.ParticipantsCount < 0 {
+		return nil
+	}
+	title, _ := call.GetTitle()
+	scheduled, _ := call.GetScheduleDate()
+	if scheduled < 0 {
+		return nil
+	}
+	out := &ProfileGroupCall{Title: profileText(title, 120, false), Participants: call.ParticipantsCount, Scheduled: scheduled}
+	if int64(scheduled) > time.Now().Unix() && call.AccessHash == ref.AccessHash {
+		// A comparison key only. Never accept a Telegram call reference from the UI.
+		out.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%d", ref.ID, scheduled))))
+		subscribed := call.ScheduleStartSubscribed
+		out.Reminder, out.ref = &subscribed, ref
+	}
+	return out
 }
 
 var (
@@ -242,7 +301,8 @@ func fetchPeerProfile(ctx context.Context, api peerProfileRPC, peer store.Peer, 
 			photo, hasPhoto := chat.Photo.(*tg.ChatPhoto)
 			avatar := hasPhoto && photo != nil && photo.PhotoID != 0 && photo.PhotoID == peer.PhotoID
 			return PeerProfile{Peer: peer.Key, Kind: "group", Name: profileText(chat.Title, 120, false),
-				About: profileText(info.About, 1500, true), MemberCount: profileCount(chat.ParticipantsCount, true),
+				GroupCall: profileGroupCall(ctx, api, info),
+				About:     profileText(info.About, 1500, true), MemberCount: profileCount(chat.ParticipantsCount, true),
 				Avatar: avatar, Live: true, PeerID: strconv.FormatInt(peer.ID, 10)}, true
 		}
 	case store.KindChannel:
@@ -271,7 +331,9 @@ func fetchPeerProfile(ctx context.Context, api peerProfileRPC, peer store.Peer, 
 			photo, hasPhoto := ch.Photo.(*tg.ChatPhoto)
 			avatar := hasPhoto && photo != nil && photo.PhotoID != 0 && photo.PhotoID == peer.PhotoID
 			return PeerProfile{Peer: peer.Key, Kind: kind, Name: profileText(ch.Title, 120, false),
-				Username: profileUsername(ch.Username), Verified: ch.Verified,
+				GroupDefaults: groupDefaults(ch),
+				GroupCall:     profileGroupCall(ctx, api, info),
+				Username:      profileUsername(ch.Username), Verified: ch.Verified,
 				About: profileText(info.About, 1500, true), MemberCount: profileCount(count, hasCount),
 				OnlineCount: profileCount(online, hasOnline && kind == "supergroup"),
 				Avatar:      avatar, Live: true, PeerID: strconv.FormatInt(peer.ID, 10)}, true

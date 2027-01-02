@@ -85,11 +85,12 @@ def peer(kind, i, title, username="", verified=False, bot=False):
 # Telegram would. This is the only copy of the fixture: both forum modes build
 # their rows through forum_topic_rows, because two copies that happen to agree
 # today are how the two modes came apart the first time.
-FORUM_READ = {"7": {"unread": 3, "read_inbox": 460}}
+FORUM_INCOMING = (470, 471, 472)
+FORUM_READ = {"7": {"unread": len(FORUM_INCOMING), "read_inbox": 460}}
 
 
 def forum_topic_rows(closed=False):
-    row = {"id": 7, "title": "Off topic", "top": 471}
+    row = {"id": 7, "title": "Off topic", "top": FORUM_INCOMING[-1]}
     if closed:
         row["closed"] = True
     if FORUM_READ["7"]["unread"]:
@@ -177,11 +178,43 @@ PENDING_EVENTS = []
 SUBSCRIBERS = []
 SUBSCRIBERS_LOCK = _threading.Lock()
 
+# The stream can be taken down and brought back. That is the only way to produce
+# a real gap: the page has to MISS events, not be handed a synthetic one. While
+# it is down, /api/events closes as soon as it opens and every stream already
+# open stops writing, the way a core that restarted would.
+STREAM = {"down": False, "kills": 0}
+STREAM_LOCK = _threading.Lock()
+
+# A send that has not been answered yet. The page draws its own row the moment
+# the reader presses send, and that row is the one a resync must never remove:
+# it is a message they wrote, not one the server told the page about.
+SEND_HELD = _threading.Event()
+SEND_HELD.set()   # set means "the server answers": a send is only held on request
+
+# The world as it is only inside the gap window. While this is armed, the added
+# messages are withheld from every request that is not the window the page is
+# showing, and the deleted ones are still served to those requests. So a row
+# appearing (or leaving) IS the proof that the page re-read that window - the
+# assertion does not depend on counting requests, which an unrelated read of the
+# same endpoint would satisfy.
+GAP_WORLD = {"armed": False, "added": [], "deleted": []}
+
 
 def publish(name, payload):
     with SUBSCRIBERS_LOCK:
         for queue in SUBSCRIBERS:
             queue.append((name, payload))
+
+# A window read that can be held open at a point the harness controls. Finding 1
+# of the resync journal - a reply that lands after an event it predates - only
+# bites when an event arrives while the read is in flight, so the interval has to
+# be deterministic: hold the read, deliver the event, release. A sleep would make
+# the case pass whenever the timing fell the wrong way.
+WINDOW_HOLD = _threading.Event()
+WINDOW_HOLD.set()
+WINDOW_HOLD_LOCK = _threading.Lock()
+WINDOW_HOLD_NEXT = {"armed": False}
+WINDOW_HOLD_STATE = {"waiting": 0}
 
 PINNED_MESSAGE_ID = 305
 
@@ -333,6 +366,9 @@ PROTECTED_MESSAGES = MESSAGES[:3] + [
   # Never answered: the core says unknown once and allowed afterwards, so a test
   # can show that the action waits for the answer rather than guessing.
   {**msg(505, now-20, "the app has not checked this one yet"), "noforwards": "unknown"},
+  # A photo whose answer never resolves: the save paths have to say what they
+  # could not check, in both languages, and save nothing either way.
+  {**msg(507, now-15, "", kind="photo", mj='{"w": 320, "h": 200}'), "noforwards": "unknown"},
 ]
 
 # Entity offsets are UTF-16 code units, and the page slices JS strings with
@@ -967,6 +1003,19 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/test/votes':
             return self._json({'votes': list(VOTES)})
         if p == '/api/state':
+            delay = STATS.get('state_delay_ms', 0)
+            if delay:
+                # A status that is slow to answer, so a newer identity can arrive
+                # while it is in flight - the case where a reply that left before
+                # the change must not be adopted after it.
+                time.sleep(float(delay) / 1000.0)
+            if STATS.get('state_fail_until', 0) > time.time():
+                # A resync that cannot read the status is the case where the page
+                # has to end up suspect and say so, rather than half-reconciled.
+                # Held for a span rather than a count: a count is consumed by
+                # whatever reads the status first, and then the resync under test
+                # is the one read that succeeds.
+                return self._json_error(503, "The core is restarting.")
             if MODE == 'app-protection-probe':
                 # The build's protection probe: the core tells the page this
                 # launch is one, and the page is expected to ask once.
@@ -988,6 +1037,19 @@ class H(http.server.SimpleHTTPRequestHandler):
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
+        if p == '/test/capture-arabic.ttf':
+            # The capture harness pins an Arabic family, and the page's own CSP
+            # is font-src 'self' - so the font has to come from this origin, not
+            # from a data: URL, which the policy refuses before it is used.
+            with open(os.path.join(HERE, 'fixtures', 'noto-naskh-arabic.ttf'), 'rb') as f:
+                font = f.read()
+            self.send_response(200)
+            self.send_header('Content-Type', 'font/ttf')
+            self.send_header('Content-Length', str(len(font)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(font)
+            return
         if p == '/__probe/clip':
             total = CLIP_SIZE
             present = int(os.environ.get('CLIP_PRESENT', '0')) or CLIP_PRESENT_DEFAULT or total
@@ -1127,10 +1189,43 @@ class H(http.server.SimpleHTTPRequestHandler):
                 })
             return self._json({"dialogs": dialogs})
         if p == '/api/messages':
+            with WINDOW_HOLD_LOCK:
+                hold = WINDOW_HOLD_NEXT["armed"]
+                WINDOW_HOLD_NEXT["armed"] = False
+            if hold:
+                # Held until the harness releases it. The timeout is a guard so a
+                # broken case cannot wedge the fixture, not a delay the case uses.
+                with WINDOW_HOLD_LOCK:
+                    WINDOW_HOLD_STATE["waiting"] += 1
+                try:
+                    WINDOW_HOLD.wait(timeout=30)
+                finally:
+                    with WINDOW_HOLD_LOCK:
+                        WINDOW_HOLD_STATE["waiting"] -= 1
+            if STATS.get('window_fail_until', 0) > time.time():
+                # A window read that fails. The page must not call itself caught
+                # up on the strength of a read that never returned.
+                return self._json_error(503, "The core is restarting.")
             # The real core answers newest-first. ORDER=desc makes the stub do
             # the same, so the interface is tested against the shape it will
             # actually receive rather than the convenient one.
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
+            if GAP_WORLD["armed"]:
+                # Only the window the page is showing carries the gap world: a
+                # request with a `before` cursor is a page further back, and it
+                # answers as the world was before the gap. That is what makes the
+                # row's presence evidence of the right read rather than of any
+                # read.
+                query_now = parse_qs(urlparse(self.path).query)
+                before_now = (query_now.get('before') or ['0'])[0] or '0'
+                peer_now = (query_now.get('peer') or [''])[0]
+                gap_window = before_now == '0' and peer_now == GAP_WORLD.get('peer', 'user:1')
+                if not gap_window:
+                    added_ids = set(GAP_WORLD["added"])
+                    msgs = [m for m in msgs if m.get("msg_id") not in added_ids]
+                    have = {m.get("msg_id") for m in msgs}
+                    restored = [m for m in GAP_WORLD["deleted_rows"] if m.get("msg_id") not in have]
+                    msgs = sorted(msgs + restored, key=lambda m: m.get("msg_id", 0))
             # Saved Messages is its own chat with its own peer key. A request
             # for it gets a message that belongs to it, the way the core would
             # answer, rather than the other chat's history under a new key.
@@ -1196,6 +1291,11 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # the bar above them has something to sit above. Every other
                 # chat answers with the ordinary history.
                 msgs = list(COMMENT_MESSAGES)
+                if MODE == 'app-forum-read':
+                    # Include a sibling and an offscreen row so a peer-wide
+                    # maximum cannot masquerade as a visible topic receipt.
+                    msgs = [dict(m, forum_topic=1, reply_to_top=8 if m["msg_id"] == 473 else 7)
+                            for m in msgs if m["peer_key"] == asked]
             if MODE == 'app-comments':
                 msgs = list(COMMENT_MESSAGES)
                 query = parse_qs(urlparse(self.path).query)
@@ -1306,9 +1406,16 @@ class H(http.server.SimpleHTTPRequestHandler):
             # this chat is holding back.
             flagged = [{**m, "hidden": True} if (m["peer_key"], m["msg_id"]) in HIDDEN_MESSAGES else m
                        for m in msgs]
-            return self._json({"messages": flagged, "peers": P, "replies": replies, "hidden_count":
-                               sum(1 for peer, _ in HIDDEN_MESSAGES if peer == asked),
-                               "read_outbox": 404, "read_inbox": read_inbox})
+            body = {"messages": flagged, "peers": P, "replies": replies, "hidden_count":
+                    sum(1 for peer, _ in HIDDEN_MESSAGES if peer == asked),
+                    "read_outbox": 404, "read_inbox": read_inbox}
+            if STATS.get('refresh_failed_until', 0) > time.time():
+                # The core served the cache and the live page was not fetched. It
+                # answers 200, so only this field says the read is not current:
+                # server.go writes it the same way.
+                body["refresh_failed"] = True
+                body["refresh_reason"] = "deadline"
+            return self._json(body)
         if p == '/api/stickers':
             # The packs the account has installed. Two of them, in Telegram's
             # order, so the strip has something to switch between.
@@ -1319,6 +1426,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/sticker-set':
             query = parse_qs(urlparse(self.path).query)
             want = (query.get('set') or [''])[0]
+            collection = (query.get('collection') or [''])[0]
+            if collection in ('recent', 'favorites', 'gifs'):
+                doc = {'recent': '6361600000000000001', 'favorites': '6361600000000000002',
+                       'gifs': '7361600000000000002'}[collection]
+                return self._json({"stickers": [{"doc": doc, "alt": "" if collection == 'gifs' else "⭐"}]})
             STATS.setdefault("sticker_sets", []).append(want)
             if want == '5361600000000000001':
                 docs = [
@@ -1482,8 +1594,27 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/diagnostics': return self._json(DIAGNOSTICS)
         if p == '/api/log': return self._json({"lines": ["2026-12-15T09:57:00Z uno: starting, data in /tmp/uno", "2026-12-15T09:58:11Z upload: refused"]})
         if p == '/test/version': return self._json({"version": VERSION})
+        if p == '/test/stream-state':
+            with SUBSCRIBERS_LOCK:
+                return self._json({"down": STREAM["down"], "kills": STREAM["kills"],
+                                   "subscribers": len(SUBSCRIBERS)})
+
         if p == '/api/about': return self._json({"name": "Uno", "version": VERSION, "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
+            if STREAM["down"]:
+                # Down means the connection is refused, the way a core that
+                # restarted refuses it: the socket closes with no response at all.
+                # Neither alternative models it. A 200 followed by a close counts
+                # as opened-then-dropped, so a page that resyncs on "opened" would
+                # resync into the gap. An HTTP error is worse: the spec says the
+                # page must FAIL the connection on a non-200 and stop retrying, so
+                # the stream would never come back.
+                self.close_connection = True
+                try:
+                    self.connection.close()
+                except OSError:
+                    pass
+                return
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.send_header('Cache-Control', 'no-cache')
@@ -1494,13 +1625,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(("event: status\ndata: " + st + "\n\n").encode())
             self.wfile.flush()
             _t.sleep(0.4)
-            # A typing event is what a live client sends when the other side is
-            # typing. It is not part of the dice fixture, and in that mode it
-            # used to overwrite the chat-list preview the dice harness reads, so
-            # the row could pass or fail on timing alone. The dice mode leaves it
-            # out; every other mode still gets it, and typing-header.js is the
-            # harness that measures the typing row itself.
-            if MODE != 'app-dice':
+            # The dice and calls fixtures assert the last message preview.
+            # A synthetic typing event temporarily replaces that exact row.
+            if MODE not in ('app-dice', 'app-calls'):
                 payload = json.dumps({"user_key": "user:1", "action": "typing"})
                 self.wfile.write(("event: typing\ndata: " + payload + "\n\n").encode())
                 self.wfile.flush()
@@ -1518,13 +1645,20 @@ class H(http.server.SimpleHTTPRequestHandler):
                 SUBSCRIBERS.append(queue)
             try:
                 while True:
+                    if STREAM["down"]:
+                        return
                     while queue:
                         name, payload = queue.pop(0)
                         self.wfile.write(("event: " + name + "\ndata: " + json.dumps(payload) + "\n\n").encode())
                         self.wfile.flush()
                     _t.sleep(0.05)
                     idle += 1
-                    if idle % 200 == 0:
+                    if idle % 20 == 0:
+                        # Every second, not every ten: a page that reloaded or
+                        # navigated away leaves this thread writing to a socket
+                        # nobody reads, and a browser only allows six connections
+                        # to one host. A slow keep-alive parks a dead stream in
+                        # the pool and the next page's stream never opens.
                         self.wfile.write(b": keep-alive\n\n")
                         self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
@@ -1575,7 +1709,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # A full-size request for a message that has no photo is not a
                 # photo: answering it with the default picture would let a copy
                 # or a save of nothing pass by getting bytes anyway.
-                if not thumb and msg_id not in {'503', '504', '506'}:
+                if not thumb and msg_id not in {'503', '504', '506', '507'}:
                     self.send_error(404, 'no such photo')
                     return
                 mime = 'image/png'
@@ -1610,7 +1744,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             # stub is that server, so the page gets a real URL to play from and
             # the harness proves the card turns into a working player.
             port = self.server.server_address[1]
-            return self._json({"url": f"http://127.0.0.1:{port}/clip.mp4", "mime": "video/mp4", "size": CLIP_SIZE})
+            # Every play carries a token of its own, and a close names it, so a
+            # close that arrives after the same video was reopened is not
+            # mistaken for a stop of the newer fetch.
+            play = f"play-{int(time.time() * 1000)}-{port}"
+            return self._json({"url": f"http://127.0.0.1:{port}/clip.mp4", "mime": "video/mp4", "size": CLIP_SIZE, "play": play})
         if p == '/clip.mp4':
             clip = open(CLIP, 'rb').read()
             total = len(clip)
@@ -1702,6 +1840,145 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/test/state-delay':
+            body = json.loads(raw or b'{}')
+            STATS['state_delay_ms'] = int(body.get('ms') or 0)
+            return self._json({"ms": STATS['state_delay_ms']})
+        if route == '/test/fail-window':
+            body = json.loads(raw or b'{}')
+            STATS['window_fail_until'] = time.time() + float(body.get('seconds') or 0)
+            return self._json({"until": STATS['window_fail_until']})
+        if route == '/test/seed-window':
+            # Rows for a peer the fixture does not otherwise serve, so a window
+            # read for it answers with something and the merge actually runs. A
+            # case whose reply is empty never reaches the journal at all.
+            body = json.loads(raw or b'{}')
+            peer_key = body.get('peer') or 'channel:901'
+            ids = body.get('ids') or []
+            # Only the ids being seeded are replaced: clearing the whole peer would
+            # take the window the page already holds away from it.
+            MESSAGES[:] = [m for m in MESSAGES
+                           if not (m.get('peer_key') == peer_key and m.get('msg_id') in ids)]
+            for one in ids:
+                row = msg(int(one), int(time.time()) - 60, body.get('text') or ('row ' + str(one)),
+                          sender=peer_key)
+                row["peer_key"] = peer_key
+                MESSAGES.append(row)
+            return self._json({"ok": True, "peer": peer_key, "ids": ids})
+        if route == '/test/drop-row':
+            # A row the reply will not contain, while its id stays inside the
+            # reply's range: that is the only way a "new row" can be undone by the
+            # merge, because a server row inside the range that the reply does not
+            # carry is dropped as deleted.
+            body = json.loads(raw or b'{}')
+            want = int(body.get('msg_id') or 0)
+            keep = [m for m in MESSAGES if m.get("msg_id") != want]
+            dropped = len(MESSAGES) - len(keep)
+            MESSAGES[:] = keep
+            return self._json({"dropped": dropped, "msg_id": want})
+        if route == '/test/refresh-failed':
+            body = json.loads(raw or b'{}')
+            STATS['refresh_failed_until'] = time.time() + float(body.get('seconds') or 0)
+            return self._json({"until": STATS['refresh_failed_until']})
+        if route == '/test/stream-kill':
+            with STREAM_LOCK:
+                STREAM["down"] = True
+                STREAM["kills"] += 1
+            return self._json({"ok": True, "kills": STREAM["kills"]})
+        if route == '/test/fail-state':
+            # A resync that cannot read the status is the case where the page has
+            # to end up suspect and say so, rather than half-reconciled and quiet.
+            body = json.loads(raw or b'{}')
+            STATS['state_fail_until'] = time.time() + float(body.get('seconds') or 0)
+            return self._json({"until": STATS['state_fail_until']})
+        if route == '/test/window-hold':
+            # The next window read blocks until /test/window-release.
+            WINDOW_HOLD.clear()
+            with WINDOW_HOLD_LOCK:
+                WINDOW_HOLD_NEXT["armed"] = True
+            return self._json({"ok": True, "held": True})
+        if route == '/test/stream-state':
+            with SUBSCRIBERS_LOCK:
+                return self._json({"subscribers": len(SUBSCRIBERS), "down": STREAM["down"]})
+        if route == '/test/window-state':
+            with WINDOW_HOLD_LOCK:
+                return self._json({"waiting": WINDOW_HOLD_STATE["waiting"],
+                                   "armed": WINDOW_HOLD_NEXT["armed"]})
+        if route == '/test/window-release':
+            WINDOW_HOLD.set()
+            return self._json({"ok": True, "held": False})
+        if route == '/test/publish':
+            # Deliver a stream event while the page is mid-resync, the way the
+            # core does: to every open stream, at that moment.
+            body = json.loads(raw or b'{}')
+            publish(body.get('name') or 'message', body.get('payload') or {})
+            return self._json({"ok": True, "name": body.get('name') or 'message'})
+        if route == '/test/resync-list':
+            # The list changes while the stream is down, in a chat the reader is
+            # not in: channel:904 has a peer but no dialog, so the answer is a
+            # row the page has never held. Nothing publishes it - the stream is
+            # down - so only the resync's dialog read can find it. This is the
+            # change the no-chat case measures: with no window open, the list is
+            # the page, and a gap while browsing the list is exactly when it is
+            # stale.
+            body = json.loads(raw or b'{}')
+            text = body.get('text') or 'posted while the stream was down'
+            if not any(d["dialog"]["peer_key"] == "channel:904" for d in DIALOGS):
+                DIALOGS.append({
+                    "peer": P["channel:904"],
+                    "dialog": {"peer_key": "channel:904", "pinned": False, "unread": 1,
+                               "top_message": 9040, "folder": 0, "order_ts": int(time.time())},
+                    "last": {"peer_key": "channel:904", "msg_id": 9040, "sender_key": "channel:904",
+                             "ts": int(time.time()), "text": text, "media_kind": "",
+                             "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0},
+                })
+            return self._json({"ok": True, "text": text, "peer": "channel:904"})
+        if route == '/test/resync-list-clear':
+            DIALOGS[:] = [d for d in DIALOGS if d["dialog"]["peer_key"] != "channel:904"]
+            return self._json({"ok": True})
+        if route == '/test/resync-world-clear':
+            GAP_WORLD.update({"armed": False, "added": [], "deleted": [], "deleted_rows": []})
+            return self._json({"ok": True})
+        if route == '/test/stream-restore':
+            with STREAM_LOCK:
+                STREAM["down"] = False
+            return self._json({"ok": True})
+        if route == '/test/resync-world':
+            # The world changes while the stream is down: a message arrives in
+            # the open chat, or one already on screen is deleted. Neither is
+            # published, which is the point - only a resync can find either.
+            body = json.loads(raw or b'{}')
+            changed = {"added": 0, "deleted": []}
+            GAP_WORLD.update({"armed": True, "peer": body.get('peer') or 'user:1', "added": [],
+                              "deleted": [], "deleted_rows": []})
+            if body.get('edit'):
+                want = int(body['edit'].get('id') or 0)
+                for m in MESSAGES:
+                    if m.get('msg_id') == want and m.get('peer_key', 'user:1') == (body.get('peer') or 'user:1'):
+                        m['text'] = body['edit'].get('text') or m.get('text')
+                        # An explicit edit_ts lets a case send an edit OLDER than
+                        # what the page holds, which must not win.
+                        # `0 or time.time()` is time.time(): an explicit zero is
+                        # a real value here, so it is tested for presence.
+                        given = body['edit'].get('edit_ts')
+                        m['edit_ts'] = int(given) if given is not None else int(time.time())
+                        changed['edited'] = want
+                        break
+            if body.get('add'):
+                new_id = max(m["msg_id"] for m in MESSAGES) + 1
+                MESSAGES.append(msg(new_id, int(time.time()), body.get('text') or 'while you were away'))
+                changed["added"] = new_id
+                GAP_WORLD["added"].append(new_id)
+            for one in body.get('delete') or []:
+                keep, drop = [], []
+                for m in MESSAGES:
+                    (drop if (m.get('msg_id') == int(one) and m.get('peer_key', 'user:1') == 'user:1') else keep).append(m)
+                if drop:
+                    MESSAGES[:] = keep
+                    GAP_WORLD["deleted"].append(int(one))
+                    GAP_WORLD["deleted_rows"].extend(drop)
+                    changed["deleted"].append(int(one))
+            return self._json({"ok": True, **changed})
         if route == '/api/message-protection':
             # The core answers whether a message may leave the app. Here it
             # answers from the fixture's own state, and it answers twice for the
@@ -1720,6 +1997,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                         return {"state": "unknown",
                                 "reason": "The app has not checked this message yet."}
                     return {"state": "allowed"}
+                if one == '507':
+                    return {"state": "unknown",
+                            "reason": "The app has not checked this message yet."}
                 if one in protected:
                     return {"state": "protected",
                             "reason": "This message is protected and cannot be copied."}
@@ -1740,6 +2020,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                     return self._json({"state": "unknown",
                                        "reason": "The app has not checked this message yet."})
                 return self._json({"state": "allowed"})
+            if msg_id == '507':
+                return self._json({"state": "unknown",
+                                   "reason": "The app has not checked this message yet."})
             if msg_id in protected:
                 return self._json({"state": "protected",
                                    "reason": "This message is protected and cannot be copied."})
@@ -1760,8 +2043,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # Telegram moved that topic's own read position. The chat's did
                 # not move, so nothing here touches a peer-level marker.
                 row = FORUM_READ[str(topic)]
-                row["unread"] = 0
-                row["read_inbox"] = int(body.get('max_id') or row["read_inbox"])
+                row["read_inbox"] = max(row["read_inbox"], int(body.get('max_id') or 0))
+                row["unread"] = sum(i > row["read_inbox"] for i in FORUM_INCOMING)
             return self._json({"ok": True})
         if route == '/api/read' and MODE == 'app-unread':
             body = json.loads(raw or b'{}')
@@ -1921,6 +2204,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             except Exception:
                 pass
             return self._json({"ok": True})
+        if route == '/api/sticker-search':
+            return self._json({'stickers': [{'doc': '6361600000000000003', 'alt': 'Match'}]})
+        if route == '/api/sticker-collection':
+            return self._json({'ok': True})
         if route == '/api/send-sticker':
             body = {}
             try:
@@ -1941,7 +2228,18 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "text": "", "ts": int(_t.time()), "out": True, "silent": bool(body.get("silent")),
                 "media_kind": "sticker", "media_json": '{"sticker_id":%d}' % doc,
             }})
+        if route == '/test/hold-send':
+            body = json.loads(raw or b'{}')
+            if body.get('hold'):
+                SEND_HELD.clear()
+            else:
+                SEND_HELD.set()
+            return self._json({"held": not SEND_HELD.is_set()})
         if route == '/api/send':
+            # A held send is one the server has not answered: the page keeps its
+            # own row, which is what a resync has to leave alone.
+            if not SEND_HELD.is_set():
+                SEND_HELD.wait(30)
             # SEND_MODE: "settle" answers after a pause with the message the
             # server stored; "silent" answers with no message at all, the case
             # that used to tell the user to reopen the chat; "fail" is a real

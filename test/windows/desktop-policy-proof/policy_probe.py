@@ -80,8 +80,76 @@ def assert_order(app, mutant):
     print("W07 "+("Mutant" if mutant else "Normal")+"PolicyBeforeFirstPage "+str(int(policy[0]<first[0])),flush=True)
     print("W07 "+("Mutant" if mutant else "Normal")+"PolicyAndPageBeforeInput 1",flush=True)
 
+def selection_in_shipped_engine(app,results):
+    # The one question a Chrome harness cannot answer. In Chrome a dialog in the
+    # top layer computes user-select: text even when the window sets none, which
+    # is why the release notes could not be proved broken there; Uno ships
+    # WebView2, so the same two surfaces are read here, in the engine a person
+    # actually has. Closed first, then open, because the open state is the one
+    # somebody copies from and the top-layer override is what is in question.
+    read=app.cdp.js("""(() => {
+      const notes=document.querySelector('#update-details-notes');
+      const notesDialog=document.querySelector('#update-details');
+      const caption=document.querySelector('#story-viewer-caption-text');
+      const storyDialog=document.querySelector('#story-viewer');
+      const control=document.querySelector('#chat-title');
+      if(!notes||!notesDialog||!caption||!storyDialog||!control) return null;
+      const state=(el)=>getComputedStyle(el).userSelect;
+      // A positive control: the conversation title is chrome and the rule names
+      // it, so it must read none. Without it the probe could not tell an engine
+      // that honours the rule from one that reports the same value everywhere.
+      const controlValue=state(control);
+      const closed=state(notes);
+      const storyClosed=state(caption);
+      if(!notesDialog.open) notesDialog.showModal();
+      const open=state(notes);
+      if(notesDialog.open) notesDialog.close();
+      if(!storyDialog.open) storyDialog.showModal();
+      const storyOpen=state(caption);
+      if(storyDialog.open) storyDialog.close();
+      return {control:controlValue,closed,open,storyClosed,storyOpen};
+    })()""")
+    require(read is not None,"the release notes or the story caption is missing from the page")
+    # The values are read first and printed raw, and every flag below is derived
+    # from the value itself. A flag derived from a MISSING key is the defect this
+    # probe had: `None != "none"` is true, so "Selectable 1" could be printed
+    # without a single value having been read, and the job would go green on a
+    # blob where the page never answered. "The key is absent" and "the value is
+    # none" are different facts, and only one of them is evidence.
+    KEYS=("control","closed","open","storyClosed","storyOpen")
+    raw={k:read.get(k) for k in KEYS}
+    print("W07 RawValues "+" ".join(k+"="+repr(raw[k]) for k in KEYS),flush=True)
+    missing=[k for k in KEYS if not isinstance(raw[k],str) or not raw[k]]
+    require(not missing,
+            "the probe did not read a value for "+", ".join(missing)+"; an absent value is not a selectable surface")
+    results["chrome_control"]=raw["control"]
+    results["notes_closed"]=raw["closed"]
+    results["notes_open"]=raw["open"]
+    results["caption_closed"]=raw["storyClosed"]
+    results["caption_open"]=raw["storyOpen"]
+    # The engine's own values for user-select, and nothing else counts as a
+    # selectable surface: "none" is unselectable and an unknown word is a value
+    # this probe does not understand, not a pass.
+    SELECTABLE={"auto","text","all","contain"}
+    selectable=lambda v: v in SELECTABLE
+    # The control first: a probe that reads none everywhere proves nothing about
+    # the two surfaces, so the job fails before it reports on them.
+    print("W07 ChromeControlNone "+str(int(raw["control"]=="none")),flush=True)
+    require(raw["control"]=="none",
+            "the chrome control reads "+repr(raw["control"])+", so this probe cannot tell selectable from unselectable here")
+    for name,key in (("ReleaseNotes","open"),("StoryCaption","storyOpen")):
+        print("W07 "+name+"Selectable "+str(int(selectable(raw[key]))),flush=True)
+        require(selectable(raw[key]),
+                name+" reads "+repr(raw[key])+" with its dialog open, which is not one of "+", ".join(sorted(SELECTABLE)))
+    print("W07 SelectionProbeNotesClosed "+str(raw["closed"])+" CaptionClosed "+str(raw["storyClosed"]),flush=True)
+    # Printed, not required: whether a closed surface is unselectable is the
+    # app's business, and the negative control this probe needs is the chrome
+    # one above, which must read none for any of this to mean anything.
+    print("W07 ClosedNotSelectable "+str(int(not selectable(raw["closed"]) and not selectable(raw["storyClosed"]))),flush=True)
+
 def normal(app,results):
     assert_order(app,False)
+    selection_in_shipped_engine(app,results)
     for stage in ("First","Reloaded"):
         arm(app)
         dispatch(app,[0x11,0x52]) # actual Ctrl+R; no synthetic JS key

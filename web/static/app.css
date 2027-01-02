@@ -17,6 +17,10 @@
   --scroll-thumb: color-mix(in srgb, var(--text-2) 55%, transparent);
   --scroll-thumb-strong: color-mix(in srgb, var(--text-2) 80%, transparent);
   --scroll-rest: transparent;
+  /* One selection colour for the whole window, from the theme's own accent.
+     It was the composer's alone, so every other selection - a name, a label, a
+     message - painted the engine's blue in every theme. */
+  --selection-bg: color-mix(in srgb, var(--accent) 38%, transparent);
 }
 :root.scrolling { --scroll-rest: var(--scroll-thumb); }
 * { scrollbar-width: thin; scrollbar-color: var(--scroll-rest) transparent; }
@@ -66,6 +70,34 @@
   background-clip: content-box;
 }
 *::-webkit-scrollbar-thumb:hover { background-color: var(--scroll-thumb-strong); }
+
+/* The window is not a document. Three gestures belong to a page rather than to
+   an app, and Telegram Desktop has none of them because it draws all of this
+   itself: dragging a selection across the labels, lifting a picture out of the
+   window as a file, and painting its own selection colour.
+
+   The chrome is named here; the content is not. An allowlist of the surfaces
+   that must stay selectable is always one surface short, and it fails silently:
+   the first version of this exempted `.viewer` while the story viewer is
+   `.story-viewer`, so the story caption and the release notes could no longer
+   be copied and every test still passed. Naming the chrome instead means a
+   surface added tomorrow is selectable without anyone remembering it, and
+   forgetting one here leaves a label that can be dragged over - visible and
+   harmless - rather than text nobody can copy.
+
+   The list pane is named by its two chrome parts rather than as a whole: the
+   banner that says why the list is empty is a message, not a label, and it sits
+   in the same pane as the heading and the rows. */
+.titlebar,
+.sidebar,
+.list-head,
+.chatlist,
+.chat-head { user-select: none; }
+::selection { background: var(--selection-bg); }
+/* A picture is content, not a file to hand to the desktop: dragging one used to
+   raise the engine's drag ghost. The page sets draggable where it draws pictures
+   and links; this is the backstop for anything drawn later. */
+img, a { -webkit-user-drag: none; }
 
 /* Themes. The default pair are Telegram's own palettes, so the app looks like
    the client people already know; Uno's blue-purple is kept as a third theme.
@@ -599,6 +631,10 @@ a { color: var(--accent); }
 @keyframes pulse { 0%, 100% { opacity: .45; transform: scale(.94); } 50% { opacity: 1; transform: scale(1); } }
 
 /* login */
+.login:has(#login-qr:not([hidden])) { overflow-y: auto; align-items: safe center; }
+#qr-display { display: grid; place-items: center; inline-size: min(100%, 232px); margin: 0 auto; aspect-ratio: 1; }
+#qr-image { width: 100%; image-rendering: pixelated; }
+#qr-wait { color: var(--text-2); font-size: 14px; }
 .login { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; background: radial-gradient(1200px 600px at 50% -10%, rgba(91, 140, 255, .18), transparent 60%), var(--bg); }
 .login-glow { position: absolute; inset: 0; background: radial-gradient(600px 300px at 85% 110%, rgba(139, 91, 255, .16), transparent 70%); pointer-events: none; }
 .login-card { position: relative; width: min(440px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 32px; box-shadow: var(--shadow); animation: rise .35s ease both; }
@@ -1097,7 +1133,7 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
   .row-dot, .badge.mention { border: 1px solid CanvasText; }
 }
 
-.avatar { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 16px; color: #fff; overflow: hidden; flex: none; background: var(--panel-2); }
+.avatar { width: 48px; height: 48px; border-radius: var(--avatar-radius, 50%); display: grid; place-items: center; font-weight: 600; font-size: 16px; color: #fff; overflow: hidden; flex: none; background: var(--panel-2); }
 /* The sidebar's account circle hydrates its photo the same way: without this
    the picture draws at its natural size and the circle shows a corner of it. */
 .avatar img, .rail-avatar img, .sidebar-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -1216,9 +1252,33 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
   /* The composer occupies its own flex row, including reply and edit previews. */
   padding: 14px 22px 16px;
   display: flex; flex-direction: column; gap: 2px;
+  /* The end of the history is the end: scrolling past it must not chain to the
+     document underneath, which has nothing to scroll and answers with a page's
+     edge glow. */
+  overscroll-behavior: contain;
 }
 .messages::-webkit-scrollbar { width: 8px; }
-.load-more { text-align: center; font-size: 12px; color: var(--muted); padding: 8px 0 14px; }
+/* The history takes focus so the keyboard can scroll it and so focus comes back
+   to it after an action. The engine drew its own rectangle around the whole list
+   while it held focus - 1px, grey, in no stylesheet of ours - the one ring in
+   the app that the app did not draw. This is the accent inset the list's rows
+   already use. It is a ring and not nothing: removing the engine's without
+   putting one back leaves a keyboard user with no idea where they are. */
+#messages:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#messages:focus:not(:focus-visible) { outline: none; }
+/* A press inside the conversation marks the history as pointer-focused, and a
+   pressed scroll container is not a keyboard user: no ring, the way no desktop
+   app rings its conversation because the pointer landed in it. Any key or a
+   lost focus clears the mark, so tabbing in always draws the ring. */
+#messages[data-pointer-focus]:focus-visible { outline: none; }
+/* The transient loader must not alter scrollHeight, trigger another page
+   request or move the target under an open message menu. */
+.messages { position: relative; }
+.load-more {
+  position: absolute; inset-block-start: 4px; align-self: center; z-index: 1;
+  pointer-events: none; padding: 4px 10px; border-radius: 12px;
+  font-size: 12px; color: var(--muted); background: var(--panel);
+}
 
 .msg { display: flex; gap: 9px; max-width: min(560px, 72%); padding: 0; }
 /* Two messages from the same person within five minutes read as one block:
@@ -1642,7 +1702,8 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    transparent and a mirror positioned over that exact box draws the text with
    the formatting; the caret and the selection stay the browser's. */
 .composer #composer { color: transparent; caret-color: var(--text); }
-.composer #composer::selection { background: rgba(64, 132, 214, .38); }
+/* The composer's selection used to be its own blue. It is the window's one
+   --selection-bg now, so it follows the theme like everything else. */
 .composer-mirror {
   position: absolute; z-index: 2; pointer-events: none; overflow: hidden;
   padding: 7px 4px; border: 0; border-radius: 0; font-size: 15px; line-height: 21px;
@@ -1753,6 +1814,11 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 /* Cached-search filters. Same chip shape the chat folders already use, so the
    palette does not invent a second control language. */
 .palette-filters { order: 2; display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 14px 0; }
+#forward-options { gap: 4px 14px; font-size: 13px; }
+#forward-options label { display: flex; gap: 5px; align-items: center; min-height: 32px; cursor: pointer; }
+#forward-date { max-inline-size: 100%; min-inline-size: 0; border: 1px solid var(--line); padding: 4px; border-radius: 6px; background: var(--panel); color: var(--text); }
+#forward-options input { margin: 0; accent-color: var(--accent); }
+.palette:has(> #forward-options:not([hidden])) { max-height: 84vh; }
 .palette-filters[hidden] { display: none; }
 .palette-chip {
   min-block-size: 30px; padding: 5px 11px; border: 1px solid var(--line);
@@ -1837,6 +1903,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 #action-confirm-cancel:hover { background: var(--line); }
 #action-confirm-approve { color: white; background: #bc273e; }
 #action-confirm-approve:hover { background: #a81e34; }
+#action-confirm[data-send] #action-confirm-approve { background: var(--accent); color: var(--accent-foreground, #fff); }
 .action-confirm-buttons button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
 .modal { width: min(560px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); overflow: hidden; animation: rise .22s ease both; }
@@ -2377,6 +2444,7 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
   padding: 4px;
 }
 .sticker-body button:hover { background: var(--fill-2); }
+.sticker-body button[aria-disabled="true"] { opacity: .6; cursor: progress; }
 .sticker-body img { inline-size: 100%; block-size: 100%; object-fit: contain; pointer-events: none; }
 .sticker-body .sticker-missing {
   inline-size: 100%;
@@ -2393,6 +2461,20 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
   font-size: 13px;
 }
 .sticker-status { padding: 0 10px 10px; color: var(--danger, var(--text-2)); }
+.sticker-tools {
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 6px 8px;
+  border-block-start: 1px solid var(--line-soft);
+}
+.sticker-tools :is(input, select, button) {
+  min-block-size: 32px; max-inline-size: 100%; min-inline-size: 0;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line);
+  padding: 4px 7px; border-radius: 8px; font-size: 13px;
+}
+.sticker-tools :is(input, select) { flex: 1 1 105px; }
+.sticker-tools select:focus-visible { outline: 2px solid var(--accent); }
+.sticker-tools button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+.sticker-pop[data-managing] .sticker-body button { outline: 1px dashed var(--accent); }
+.sticker-pop[data-managing] .sticker-body button:focus-visible { outline: 2px solid var(--accent); }
 .sticker-packs {
   display: flex;
   gap: 4px;
@@ -2428,6 +2510,7 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 .pw-field input { padding-inline-end: 62px; }
 .pw-toggle { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); padding: 4px 9px; border-radius: 7px; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--text-2); background: var(--panel); border: 1px solid var(--line); }
 .pw-toggle:hover { color: var(--text); }
+.pw-toggle[aria-pressed="true"] { color: var(--text); border-color: currentColor; text-decoration: underline; }
 /* the error is a sentence under the form, never a button */
 .error { display: block; }
 /* The sign-out cleanup block sits outside .pane, so it needs its own button
@@ -2637,6 +2720,10 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 
 .bubble { white-space: normal; }
 .bubble .body { white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; }
+.bubble .body.stacked-marks {
+  display: inline-block; max-inline-size: 100%; vertical-align: bottom;
+  overflow: clip; overflow-clip-margin: 2px;
+}
 .bubble .forward-origin {
   margin-block-end: 6px;
   padding-inline-start: 8px;
@@ -2730,6 +2817,20 @@ body { padding-top: 34px; }
   padding: 3px 8px; border-radius: 99px; font-size: 12px;
   background: rgba(0, 0, 0, .55); color: #eee; pointer-events: none; z-index: 2;
 }
+.viewer-tools {
+  position: absolute; inset-block-start: 12px; inset-inline-start: 12px;
+  display: flex; gap: 4px; z-index: 3;
+}
+.viewer-tools[hidden] { display: none; }
+.viewer-tools button {
+  display: grid; place-items: center; width: 40px; height: 40px;
+  color: white; background: rgba(255,255,255,.12); border: none; border-radius: 50%;
+  cursor: pointer; font-size: 22px; line-height: 1;
+}
+.viewer-tools button:hover { background: rgba(255,255,255,.22); }
+.viewer-tools button[aria-disabled="true"] { opacity: .45; cursor: default; }
+.viewer-tools svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.viewer img.sideways { flex: none; }
 .viewer #viewer-close {
   position: absolute; inset-block-start: 12px; inset-inline-end: 12px;
   width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 255, 255, .12);
@@ -3346,9 +3447,21 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
   pointer-events: none;
 }
 .inline-preview.has-blur .inline-preview-glyph { visibility: hidden; }
-/* The picture itself replaces it: a blurred copy over the real photo would be
-   a worse picture than no placeholder at all. */
-.inline-preview[data-state="ready"] .inline-preview-blur { display: none; }
+.inline-preview.shaped.has-blur:not([data-state="ready"]) .inline-preview-fallback {
+  background: transparent;
+}
+.inline-preview.shaped.has-blur, .inline-sticker.shaped { overflow: clip; }
+.inline-sticker.shaped .inline-image-open { inline-size: 100%; block-size: 100%; }
+.inline-outline {
+  position: absolute; inset: 0; inline-size: 100%; block-size: 100%;
+  fill: currentColor; opacity: .22; pointer-events: none;
+}
+:is(.inline-preview, .page-media)[data-state="ready"] > :is(.inline-preview-blur, .inline-outline) {
+  opacity: 0; visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .inline-preview-blur, .inline-outline { transition: opacity 160ms ease-out, visibility 160ms; }
+}
 .inline-preview-glyph { display: grid; place-items: center; color: var(--muted); }
 .inline-preview-glyph svg { inline-size: 26px; block-size: 26px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 /* The state is said in words for a reader who cannot see the shape, and never
@@ -3363,6 +3476,10 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .inline-image-open { display: block; max-inline-size: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .inline-image-open:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -3px; }
 .shot img { display: block; max-inline-size: 100%; height: auto; }
+[data-hide-user-reactions] .reactions[data-chat-kind="user"],
+[data-hide-group-reactions] .reactions[data-chat-kind="group"],
+[data-hide-channel-reactions] .reactions[data-chat-kind="channel"] { display: none; }
+[data-rounded-stickers] :is(.inline-sticker, .sticker-body) img { border-radius: 18%; }
 .inline-sticker img { max-inline-size: 150px; background: none; }
 /* A sticker keeps its own shape while it loads, taken from the sticker's own
    dimensions, so the row does not change size when the picture arrives. The
@@ -3513,6 +3630,9 @@ html[dir="rtl"] .bubble .shot-time { inset-inline: 8px auto; }
 html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px auto; }
 .video-surface { border-radius: inherit; --video-frame: 16 / 9; position: relative; }
 .video-surface.is-portrait { --video-frame: 4 / 5; }
+.bubble.video-message.round-message { inline-size: min(240px, 50vh); }
+.bubble.round-message .play.video .poster, .round-message video.player { border-radius: 50%; }
+.bubble.round-message .play.video .poster-dur { inset-inline: auto; inset-block-start: 12%; justify-self: center; }
 .bubble .play.video { display: block; padding: 0; inline-size: 100%; min-inline-size: 0; border-radius: inherit; }
 .bubble .play.video:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
 .bubble .play.video .poster {
@@ -3800,6 +3920,19 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 /* has-cost: asks #messages, which holds every loaded row, for its direct
    children. Cheap because it looks no deeper than that, but it is still a
    container anchor: set a class where the empty state is rendered instead. */
+/* Keep the delayed history state recognizable even with motion disabled. */
+#messages .history-loading {
+  margin-block-start: auto; display: grid; gap: 12px; padding: 12px 0; inline-size: 100%;
+}
+.history-loading .waiting-shape {
+  display: block; block-size: 48px; inline-size: min(60%, 340px); border-radius: 16px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.history-loading .waiting-shape:nth-child(2) {
+  justify-self: end; inline-size: min(44%, 240px); block-size: 36px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.history-loading .waiting-shape:last-child { inline-size: min(50%, 270px); }
 #messages.hit-empty-state { display: flex; flex-direction: column; justify-content: center; }
 .hit-empty-empty, .hit-empty-failed { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .hit-empty .btn-ghost { align-self: center; }
@@ -3873,6 +4006,13 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .peer-profile-status { margin: 0; color: var(--profile-secondary); font-size: 12px; }
 .peer-profile-status:empty { display: none; }
 .peer-profile-rows[hidden] { display: none; }
+#group-defaults summary { cursor: pointer; font-weight: 600; padding-block: 8px; }
+#group-defaults fieldset { border: 0; padding: 0; margin: 8px 0; min-inline-size: 0; }
+#group-defaults legend { color: var(--profile-secondary); font-size: .9em; }
+#group-defaults label { display: flex; align-items: center; gap: 10px; min-block-size: 44px; cursor: pointer; }
+#group-defaults input { inline-size: 1.1em; block-size: 1.1em; flex: none; }
+#group-defaults button { margin-block: 4px; margin-inline-end: 8px; }
+#group-defaults p:empty { margin: 0; }
 /* Profile relationship actions: block/unblock, add to contacts, report. */
 .peer-profile-blocked { margin: 0; padding: 7px 10px; border-radius: 9px; background: var(--error-bg, rgba(255,107,107,.12)); color: var(--danger, #e5484d); font-size: 12.5px; }
 .peer-profile-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -3942,6 +4082,27 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
    roster differs from a queue: a row is a person, so the name leads, the
    handle follows it, and the badges sit at the inline end where the eye
    finishes rather than where it starts. */
+#member-bans { color: var(--text); inline-size: min(440px, 94vw); max-block-size: 85vh; padding: 18px; overscroll-behavior: contain; overflow-wrap: anywhere; }
+#member-bans[open] { display: flex; flex-direction: column; gap: 12px; }
+#member-bans header, #member-bans footer, #member-bans li:not([hidden]), #ban-tools:not([hidden]) { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+#member-bans header div, #members header div { min-inline-size: 0; }
+#member-bans h2, #ban-status, #ban-rows { margin: 0; }
+#member-bans h2 { font-size: 18px; }
+#ban-tools { flex-wrap: wrap; }
+#ban-search { flex-basis: 100%; min-inline-size: 0; }
+#member-bans button, #member-bans input, #member-bans select, #manage-bans { color: var(--text); background: var(--panel-2); padding: 9px 12px; border-radius: 10px; font-size: 14px; }
+#member-bans button, #manage-bans { flex-shrink: 0; }
+#member-bans :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#member-bans #ban-confirm { color: var(--danger, #c03939); font-weight: 600; }
+#member-bans footer { margin-block-start: 16px; }
+#ban-choice { overflow-y: auto; min-block-size: 0; }
+#member-limits { border: 0; padding: 0; margin: 12px 0; min-inline-size: 0; }
+#member-limits legend { font-weight: 600; }
+#member-limits label { display: flex; align-items: center; gap: 10px; min-block-size: 44px; cursor: pointer; }
+#member-limits input { flex: none; inline-size: 1.1em; block-size: 1.1em; }
+#ban-rows { list-style: none; overflow-y: auto; padding: 0; }
+#ban-rows li { padding-block: 8px; border-block-start: 1px solid var(--line); }
+#ban-status, #ban-peer { color: var(--text-2); font-size: 13px; }
 #members { color: var(--text); padding: 0; max-block-size: 85vh; }
 #members[open] { display: flex; flex-direction: column; }
 #members::backdrop { background: rgb(5 7 11 / 62%); }
@@ -3957,6 +4118,13 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 #members-refresh[aria-disabled] { color: var(--text-2); cursor: progress; }
 #members-status { text-align: center; padding: 24px 16px; margin: 0; }
 #members-status:empty { display: none; }
+#admin-log-controls:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 18px 0; }
+#admin-log-controls button, #admin-log-filter, #admin-log-older { padding: 8px 10px; border-radius: 10px; background: var(--panel-2); color: var(--text); font: inherit; }
+#admin-log-controls button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+#admin-log-filter { max-inline-size: 100%; min-inline-size: 0; }
+#members-list li.admin-event { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+#members-list .admin-event time { color: var(--text-2); font-size: 12px; }
+#members-list .admin-event span { grid-column: 1 / -1; font-size: 14px; }
 #members-list { list-style: none; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px; margin: 0; }
 #members-list li { display: flex; align-items: baseline; gap: 8px; padding-block: 11px; min-inline-size: 0; }
 #members-list li + li { border-block-start: 1px solid var(--line-soft); }
@@ -3966,6 +4134,24 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
    ellipsised, a badge is not, because "Owner" is the fact being looked for. */
 #members-list .member-badge { flex: none; margin-inline-start: auto; padding: 2px 8px; border-radius: 99px; background: var(--panel-2); color: var(--text-2); font-size: 11.5px; }
 #members-list .member-badge + .member-badge { margin-inline-start: 0; }
+#admin-edit { inline-size: min(460px, 94vw); max-block-size: 85vh; overflow: auto; overscroll-behavior: contain; padding: 18px; color: var(--text); overflow-wrap: anywhere; }
+#admin-edit header, #admin-edit footer { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 8px; }
+#admin-edit h2 { font-size: 18px; margin: 0; }
+#admin-edit #admin-where { display: block; margin-block: 6px; color: var(--text-2); }
+#admin-edit fieldset { min-inline-size: 0; margin: 12px 0; border: 1px solid var(--line); border-radius: 12px; }
+#admin-edit label { display: flex; align-items: center; gap: 9px; padding-block: 6px; }
+#admin-edit input[type="checkbox"] { inline-size: 18px; block-size: 18px; accent-color: var(--accent); }
+#admin-edit button, #admin-rank, #members-list .edit-admin { padding: 9px 12px; background: var(--panel-2); color: var(--text); font-size: 14px; border-radius: 10px; }
+#admin-rank { flex: 1; min-inline-size: 0; }
+#admin-edit #admin-review { margin-inline-start: auto; }
+#admin-edit :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#members-list .member-row:has(.edit-admin) { flex-wrap: wrap; }
+#members-list .edit-admin { font-size: 12px; padding: 6px 9px; }
+#members-list .member-row:has(details) { flex-wrap: wrap; }
+#members-list details { flex: 1 0 100%; min-width: 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+#members-list summary { cursor: pointer; color: var(--accent); width: fit-content; max-width: 100%; padding-block: 3px; }
+#members-list details p { margin: 4px 0; color: var(--text-2); }
+#members-list details bdi { font-weight: 600; }
 #members :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Join requests borrow the same frame as the roster, and differ where the
@@ -3977,6 +4163,18 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 #join-requests::backdrop { background: rgb(5 7 11 / 62%); }
 #join-requests header, #join-requests footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; }
 #join-requests header { border-block-end: 1px solid var(--line); }
+#invite-panel { padding: 0 18px; flex: none; border-block-end: 1px solid var(--line); font-size: 14px; }
+#invite-panel[open] { overflow-y: auto; max-block-size: 46vh; padding-block-end: 12px; }
+#invite-panel summary { color: var(--accent); padding-block: 12px; font-weight: 600; cursor: pointer; }
+#invite-form { display: grid; gap: 7px; }
+#invite-panel :is(input:not([type="checkbox"]), select) { display: block; width: 100%; min-height: 40px; background: var(--bg-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
+#invite-panel input[type="checkbox"] { accent-color: var(--accent); }
+#invite-form label { color: var(--text-2); }
+#invite-limit input { margin-block-start: 7px; }
+#invite-status:empty { display: none; }
+#invite-result { display: flex; align-items: center; gap: 8px; }
+#invite-result input { min-inline-size: 0; }
+#invite-result button { width: auto; margin: 0; }
 #join-requests header div { min-inline-size: 0; }
 #join-requests h2 { font-size: 18px; margin: 0 0 3px; }
 #join-requests-peer { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

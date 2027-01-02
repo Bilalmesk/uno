@@ -216,6 +216,11 @@ type Message struct {
 // Store wraps the SQLite database.
 type Store struct {
 	db *sql.DB
+	// journalMode is how this database writes its journal, read once at open.
+	// The connection string asks for WAL, and SQLite can silently refuse -
+	// a synced or redirected folder is the usual reason - so the app records
+	// what it actually got instead of assuming it got what it asked for.
+	journalMode string
 
 	dialogMu        sync.Mutex
 	dialogSequence  uint64
@@ -721,12 +726,50 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	st := &Store{db: db}
+	st := &Store{db: db, journalMode: readJournalMode(db)}
 	if err := st.foldSearchIndex(); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return st, nil
+}
+
+// JournalMode is how this database writes its journal, as SQLite reports it:
+// "wal", "rollback" (delete, truncate or persist), "off", "memory", "other" for
+// a mode this build does not know, or "unknown" when it could not be read.
+//
+// The app asks for WAL in the connection string and SQLite can refuse - a
+// synced or redirected folder, a pragma that fails on the connection that
+// creates the file - so the mode is recorded rather than assumed. Only the
+// rollback family carries the consequence the report describes: a write waits
+// behind an open reader and fails when the busy timeout runs out.
+func (s *Store) JournalMode() string { return s.journalMode }
+
+func readJournalMode(db *sql.DB) string {
+	var mode string
+	if err := db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil {
+		return "unknown"
+	}
+	return journalModeName(mode)
+}
+
+// journalModeName maps what SQLite reports onto a closed set. Anything this
+// build does not recognise is "other", never folded into a mode that carries a
+// consequence it may not have.
+func journalModeName(mode string) string {
+	switch strings.ToLower(mode) {
+	case "wal":
+		return "wal"
+	case "delete", "truncate", "persist":
+		return "rollback"
+	case "off":
+		return "off"
+	case "memory":
+		return "memory"
+	case "":
+		return "unknown"
+	}
+	return "other"
 }
 
 // searchFoldVersion is the fold the search index was built with. A cache written

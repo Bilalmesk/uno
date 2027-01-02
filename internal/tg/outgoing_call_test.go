@@ -3,6 +3,7 @@ package tg
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,53 @@ import (
 
 	"uno/internal/store"
 )
+
+func TestCallSignalQueueAdmission(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := &outgoingCall{ctx: ctx, stop: cancel, signals: make(chan *tg.UpdatePhoneCallSignalingData, 1)}
+	c.input.Store(&tg.InputPhoneCall{ID: 7})
+	m := &Manager{outgoing: c}
+	const limit = 1 << 20
+	u := &tg.UpdatePhoneCallSignalingData{PhoneCallID: 7, Data: make([]byte, limit+1)}
+	send := func(update *tg.UpdatePhoneCallSignalingData) {
+		t.Helper()
+		if err := m.onCallSignal(ctx, tg.Entities{}, update); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(nil)
+	send(u)
+	if len(c.signals) != 0 || ctx.Err() != nil {
+		t.Fatal("oversized packet reached the call")
+	}
+	u.Data = u.Data[:limit]
+	u.Data[0] = 9
+	send(u)
+	u.Data[0] = 5
+	u.PhoneCallID = 8
+	select {
+	case got := <-c.signals:
+		if got.PhoneCallID != 7 || len(got.Data) != limit || cap(got.Data) != limit || got.Data[0] != 9 {
+			t.Fatal("queued packet retained the source buffer or update")
+		}
+	default:
+		t.Fatal("lost boundary packet")
+	}
+	u.PhoneCallID = 7
+	u.Data = u.Data[:1]
+	send(u)
+	u.Data = u.Data[:limit+1]
+	send(u)
+	if ctx.Err() != nil {
+		t.Fatal("oversize packet triggered queue overflow")
+	}
+	u.Data = u.Data[:1]
+	send(u)
+	if ctx.Err() == nil {
+		t.Fatal("queue overflow must still stop the call")
+	}
+}
 
 func TestOutgoingCallCapabilityAndAdmission(t *testing.T) {
 	m, st := keepManager(t)
@@ -334,5 +382,22 @@ func TestCallMediaRoundTrip(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRelayRefusalEventCounts(t *testing.T) {
+	c := &outgoingCall{id: "fixture", hub: NewHub()}
+	events, unsubscribe := c.hub.Subscribe()
+	defer unsubscribe()
+	c.relayRefused(3, 1, 2)
+	c.report("relay")
+	select {
+	case event := <-events:
+		want := map[string]string{"id": "fixture", "phase": "relay", "turn": "3", "usable": "1", "reflectors": "2"}
+		if event.Type != "outgoing_call" || !reflect.DeepEqual(event.Data, want) {
+			t.Errorf("unexpected refusal event: %+v", event)
+		}
+	default:
+		t.Fatal("missing refusal event")
 	}
 }

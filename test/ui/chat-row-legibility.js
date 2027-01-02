@@ -351,7 +351,21 @@ async function open(browser, port, { lang, drafts } = {}) {
     check('deleting a speaker with no dialog also clears their group preview name',
       (await row(page, 'chat:3')).preview === 'Deleted Account: the build is green again');
     await page.evaluate(() => handleEvent('state', { ...state.status, self: { id: 86753 } }));
-    check('typing state cannot transfer to a new account', (await row(page, 'user:1')).preview === incoming.preview);
+    // A switch retires the previous account's rows and refetches the list, so the
+    // row has to be waited for before it is read: reading it at once measures the
+    // gap rather than what the row says, and throws on a null row. The assertion
+    // is unchanged - the old account's typing text must not follow into the new
+    // account's list.
+    let afterSwitch = null;
+    try {
+      await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { timeout: 5000 });
+      afterSwitch = await row(page, 'user:1');
+    } catch (e) {
+      afterSwitch = null;
+    }
+    check('typing state cannot transfer to a new account',
+      !!afterSwitch && afterSwitch.preview === incoming.preview,
+      afterSwitch ? afterSwitch.preview : 'the row did not come back after the account switch');
 
     // 6. Arabic. These are painted after boot, so they only reach Arabic if t()
     //    is called and the identical English sentence is a key in the table.

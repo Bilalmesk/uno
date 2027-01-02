@@ -67,6 +67,39 @@ const puppeteer = require('puppeteer-core');
       await page.evaluate(() => handleEvent('state', {
         ...state.status, caps: { ...state.status.caps, outgoing_calls: true },
       }));
+      // Exercise a terminal event without opening a microphone or contacting a peer.
+      const refusal = await page.evaluate(() => {
+        showOutgoingCall(false);
+        outgoingCall.sent = true;
+        handleEvent('outgoing_call', { id: outgoingCall.id, phase: 'relay', turn: '3', usable: '1', reflectors: '2' });
+        return document.querySelector('.toast.bad:last-child')?.textContent || '';
+      });
+      for (const label of lang === 'ar'
+        ? ['تعذّر الاتصال', 'عروض TURN: 3', 'صالحة للإعداد: 1', 'خوادم الانعكاس: 2']
+        : ['Could not connect', 'TURN offered: 3', 'Configurable: 1', 'Reflectors: 2']) {
+        assert.ok(refusal.includes(label), label + ' missing from ' + refusal);
+      }
+      assert.equal(await page.evaluate(() => dials.length), 0);
+      // A terminal event for a call that is not the current one must not publish,
+      // and the same event for the current call must. The window is reused, so a
+      // late refusal from the previous call would put its counts on this screen.
+      const stale = await page.evaluate(() => {
+        showOutgoingCall(false);
+        outgoingCall.sent = true;
+        const current = outgoingCall.id;
+        const before = document.querySelector('.toast.bad:last-child')?.textContent || '';
+        handleEvent('outgoing_call', { id: current + '-previous', phase: 'relay', turn: '9', usable: '9', reflectors: '9' });
+        const afterStale = document.querySelector('.toast.bad:last-child')?.textContent || '';
+        handleEvent('outgoing_call', { id: current, phase: 'relay', turn: '4', usable: '2', reflectors: '0' });
+        return { before, afterStale, afterCurrent: document.querySelector('.toast.bad:last-child')?.textContent || '' };
+      });
+      assert.equal(stale.afterStale, stale.before, 'a previous call republished to the window: ' + stale.afterStale);
+      assert.ok(!stale.afterStale.includes('9'), 'a previous call reached the screen: ' + stale.afterStale);
+      for (const label of lang === 'ar'
+        ? ['عروض TURN: 4', 'صالحة للإعداد: 2']
+        : ['TURN offered: 4', 'Configurable: 2']) {
+        assert.ok(stale.afterCurrent.includes(label), label + ' missing after a stale event: ' + stale.afterCurrent);
+      }
       for (const narrow of [320, 390, 540, 901, width]) {
         await page.setViewport({ width: narrow, height: 720 });
         const clipped = await page.evaluate(() => {

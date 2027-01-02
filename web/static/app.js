@@ -18214,8 +18214,17 @@ let pendingAttachment = null;
 let attachmentReplacement = null;
 let attachmentPreviewURL = '';
 
+const VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/ogg']);
+
 function isAudioFile(file) {
   return file?.size <= SINGLE_UPLOAD && /^audio\//i.test(file?.type || '');
+}
+
+// The containers Telegram plays inline. A video outside this set is sent as a
+// file on purpose: telling Telegram a container it cannot play is a video that
+// fails to open.
+function isVideoFile(file) {
+  return file?.size <= SINGLE_UPLOAD && VIDEO_MIMES.has((file?.type || '').toLowerCase());
 }
 
 // A locally picked file is previewed through a browser-generated blob: URL.
@@ -18301,7 +18310,7 @@ function renderAttachmentFile(file) {
     preview.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 13h6m-6 4h6"/></svg>';
   };
   const raster = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp']);
-  const video = new Set(['video/mp4', 'video/webm', 'video/ogg']);
+  const video = VIDEO_MIMES;
   const mime = file.type.toLowerCase();
   if (file.size > SINGLE_UPLOAD) {
     $('#attachment-details').textContent += ' · ' + t('Large attachments are sent as files.');
@@ -18329,6 +18338,22 @@ function renderAttachmentFile(file) {
   }, { once: true });
   media.src = url;
   preview.append(media);
+  if (media.tagName === 'VIDEO') {
+    // Telegram lays a video out from the size and duration on its document
+    // attribute, and a video without that attribute is stored as an animation,
+    // which is why a video used to arrive looking like a GIF. The size is read
+    // from the file itself, here, from the same element that shows the preview.
+    media.addEventListener('loadedmetadata', () => {
+      if (attachmentPreviewURL !== url || pendingAttachment?.file !== file) return;
+      if (media.videoWidth > 0 && media.videoHeight > 0) {
+        pendingAttachment.width = Math.round(media.videoWidth);
+        pendingAttachment.height = Math.round(media.videoHeight);
+      }
+      if (Number.isFinite(media.duration) && media.duration > 0) {
+        pendingAttachment.duration = Math.min(86400, Math.round(media.duration));
+      }
+    }, { once: true });
+  }
 }
 
 // Clipboard screenshots use the same review and account binding as picked files.
@@ -18636,6 +18661,7 @@ async function sendAttachment() {
   form.append('caption', $('#attachment-caption').value.trim());
   form.append('file', draft.file);
   form.append('silent', draft.silent === true ? '1' : '0');
+  const video = isVideoFile(draft.file);
   if (audio) {
     form.append('audio', '1');
     form.append('duration', String(draft.duration || 0));
@@ -18643,6 +18669,13 @@ async function sendAttachment() {
     // the other side draws the shape that was actually recorded.
     const envelope = voiceWaveformField(draft.wave);
     if (envelope) form.append('waveform', envelope);
+  }
+  if (video) {
+    // Only numbers the file reported. A field left out is a size the uploader
+    // reads from the file itself; a zero would be a picture nobody measured.
+    if (draft.width > 0) form.append('width', String(draft.width));
+    if (draft.height > 0) form.append('height', String(draft.height));
+    if (draft.duration > 0) form.append('duration', String(draft.duration));
   }
   const large = draft.file.size > SINGLE_UPLOAD;
   draft.preparingLarge = large;
@@ -20406,9 +20439,11 @@ function setSettingsTabAvailable(tab, available) {
 // conditional control within that panel is not a usable result.
 let settingsControlMatches = [];
 function settingsSearchText(value) {
-  // Search Arabic labels with or without vowel marks, shadda, superscript alef or tatweel.
-  // Keep letters (including hamza), other scripts and the displayed label intact.
-  return String(value || '').normalize('NFKC').replace(/[\u0640\u064b-\u0652\u0670]/g, '')
+  // Search Arabic labels with or without their marks: tatweel, the vowel marks and
+  // shadda, superscript alef, and the maddah and hamza marks above and below. What
+  // is stripped is the mark, never the letter it sat on, so hamza as a letter of
+  // its own (آ أ إ ء) still tells two words apart.
+  return String(value || '').normalize('NFKC').replace(/[\u0640\u064b-\u0655\u0670]/g, '')
     .toLowerCase().trim().replace(/\s+/g, ' ');
 }
 

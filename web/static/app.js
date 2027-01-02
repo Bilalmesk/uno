@@ -29357,11 +29357,27 @@ async function boot() {
         accountView.negotiated = true;
       }
       if (!bound) {
-        if (useBridge()) {
-          try {
-            const rules = await withTimeout(api('/api/local-clock'), 1500, 'Clock unavailable');
-            if (Array.isArray(rules) && rules.length) localClockRules = rules;
-          } catch { /* Older cores use the system WebView clock. */ }
+        // The clock is a nicety, not a dependency. It decides how a time is
+        // drawn, and a slow, refused or absent answer must not hold locale
+        // selection, the bindings or the first state load behind it. It is
+        // asked for here, alongside them, and applied when it lands; until then
+        // times draw from the system clock, which is what already happened when
+        // the request failed.
+        // Asked over either transport: the route answers on the HTTP server too
+        // (a platform with no clock rules answers null), and keeping it behind
+        // the bridge is what made this path impossible to exercise in a browser
+        // harness.
+        {
+          void withTimeout(api('/api/local-clock'), 1500, 'Clock unavailable')
+            .then((rules) => {
+              if (!Array.isArray(rules) || !rules.length) return;
+              localClockRules = rules;
+              // Anything already on screen was drawn from the system clock, so
+              // it is drawn once more now that the core's rules are known.
+              if (state.dialogs?.length) renderDialogs();
+              if (state.messages?.length) renderMessages();
+            })
+            .catch(() => { /* Older cores use the system WebView clock. */ });
         }
         LANG = pickLang();
         applyLocale();

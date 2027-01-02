@@ -15020,6 +15020,7 @@ function stepCtx(ctx, m) {
     ctx.lastDay = day;
     ctx.lastSender = '';
   }
+  ctx.lastDocument = m.media_kind === 'file';
   ctx.lastSender = m.media_kind === 'service' ? '' : m.sender_key;
   ctx.lastTs = m.ts;
 }
@@ -15310,8 +15311,10 @@ function messageMarkup(m, ctx, index) {
     ctx.lastTs = m.ts;
     return html;
   }
+  // A batch of documents can take longer than a text exchange to upload.
+  const interval = ctx.lastDocument && m.media_kind === 'file' ? 900 : 300;
   const grouped = m.sender_key && m.sender_key === ctx.lastSender &&
-    m.ts >= ctx.lastTs && m.ts - ctx.lastTs < 900;
+    m.ts >= ctx.lastTs && m.ts - ctx.lastTs < interval;
   const video = m.media_kind === 'video' || m.media_kind === 'round';
   // A link preview is part of a text message, not a media message: it keeps the
   // bubble, the actions and the keyboard the message arrived with.
@@ -15347,6 +15350,7 @@ function messageMarkup(m, ctx, index) {
       </div>
       ${media ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></button>` : ''}
     </div>`;
+    ctx.lastDocument = m.media_kind === 'file';
     ctx.lastSender = m.sender_key;
     ctx.lastTs = m.ts;
   }

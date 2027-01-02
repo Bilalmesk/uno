@@ -213,7 +213,7 @@ const AR = {
   'Total: {posts} indexed posts, {variants} variants, {size} of known size.': 'المجموع: عدد المنشورات المفهرسة \u2066{posts}\u2069، عدد النسخ \u2066{variants}\u2069، الحجم المعروف \u2066{size}\u2069.',
   '{never} of {channels} without a finished scan.': 'لم يكتمل الفحص في \u2066{never}\u2069 من أصل \u2066{channels}\u2069.',
   'Every channel has been scanned.': 'فُحصت كل القنوات.',
-  'This total covers the {shown} channels shown; {dropped} could not be read.': 'هذا المجموع يغطي القنوات المعروضة وعددها {shown}؛ تعذّرت قراءة {dropped}.',
+  'This total covers the rows shown; {dropped} could not be read.': 'هذا المجموع يغطي الصفوف المعروضة؛ تعذّرت قراءة {dropped}.',
   // The byte is the one size unit spelled out rather than drawn as a symbol,
   // and Arabic counts bytes with one word for every number.
   'byte': 'بايت',
@@ -24093,8 +24093,9 @@ function vaultChannelRows(data) {
   });
   const readable = rows.filter(Boolean);
   if (readable.length !== rows.length) {
-    // Not shown to him, but not silent either: a dropped row is a page and core
-    // that disagree about the shape, and the log is where that is found.
+    // Not silent, and no longer invisible: a dropped row is a page and core that
+    // disagree about the shape, so the log records it and the totals line says
+    // that it covers the rows on screen rather than the whole account.
     console.warn('vault channels: dropped unreadable rows', rows.length - readable.length);
   }
   if (data.channels.length && !readable.length) throw new Error();
@@ -24159,9 +24160,11 @@ function vaultChannelsTotal(channels, dropped = 0) {
   // A partial list cannot say every channel has been scanned, because it has
   // not looked at every channel. The coverage sentence takes that place and
   // says which rows the total was computed over.
+  // The sentence names one count, not two: "the rows shown" is the list the
+  // reader is looking at and needs no number, and a plural with a number in it
+  // is how "1 channels" gets written.
   const coverage = dropped > 0
-    ? ' ' + t('This total covers the {shown} channels shown; {dropped} could not be read.')
-      .replace('{shown}', number.format(channels.length))
+    ? ' ' + t('This total covers the rows shown; {dropped} could not be read.')
       .replace('{dropped}', number.format(dropped))
     : '';
   if (!unfinished) {

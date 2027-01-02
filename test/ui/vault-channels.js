@@ -157,7 +157,7 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       const total = await text(page, '#vault-channels-total');
       assert.match(total, /^Total: 15 indexed posts, 21 variants, 4 GB of known size\./,
         'the total is the sum of the rows that were drawn, not of the answer');
-      assert.match(total, /This total covers the 2 channels shown; 1 could not be read\./,
+      assert.match(total, /This total covers the rows shown; 1 could not be read\./,
         'and it says which rows it covers');
       assert.doesNotMatch(total, /Every channel has been scanned/,
         'a partial list cannot claim every channel was scanned');
@@ -264,8 +264,10 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       // which rows it covers, so it cannot read as a total of the account, and
       // the drop is logged so it stays diagnosable.
       const panel = await page.$eval('#vault-channels', (node) => node.textContent);
-      assert.match(panel, /This total covers the 1 channels shown; 1 could not be read\./,
+      assert.match(panel, /This total covers the rows shown; 1 could not be read\./,
         'the total says it covers the rows on screen');
+      assert.doesNotMatch(panel, /\d+ channels shown/,
+        'the sentence never puts a plural next to a count, which is how "1 channels" gets written');
       assert.doesNotMatch(panel, /Every channel has been scanned/,
         'a partial list never claims every channel was scanned');
       assert.ok(logs.some((line) => /dropped unreadable rows/.test(line)),
@@ -411,6 +413,37 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       const body = await page.$eval('#vault-channels-body', (node) => node.textContent);
       assert.doesNotMatch(body, /\b(channels|posts|variants|finished)\b/i,
         'no English word from the new strings survives in an Arabic window');
+    });
+    // ---- Arabic: the partial coverage sentence is translated, and it carries
+    // the dropped count and nothing else
+    // The English partial case proves the sentence exists; it cannot prove the
+    // new string is in the table. Two rows shown and one dropped means the line
+    // interpolates exactly one number, so this asserts that number is the
+    // dropped one and that the count of shown rows never appears - which is the
+    // directional check, and the reason the sentence was written with one count
+    // instead of two.
+    await usePage(browser, 'ar', async (page) => {
+      await openList(page);
+      await waitRequest(page, 1);
+      const malformed = { peer_key: 'channel:9', title: 'Broken', indexed_posts: 'many' };
+      await finish(page, 0, { channels: [SCANNED, malformed, PARTIAL] });
+      await page.waitForFunction(() => document.querySelectorAll('.vault-channel').length === 2);
+      const total = await text(page, '#vault-channels-total');
+      const arabic = /[\u0600-\u06FF]/;
+      assert.match(total, arabic, 'the partial coverage sentence is translated');
+      assert.match(total, /تعذّرت قراءة/, 'and it is the new sentence, not the complete-list one');
+      const digits = await page.evaluate(() => ({
+        dropped: new Intl.NumberFormat(document.documentElement.lang || 'ar').format(1),
+        shown: new Intl.NumberFormat(document.documentElement.lang || 'ar').format(2),
+      }));
+      // The scan sentence on the same line legitimately carries both counts, so
+      // the coverage sentence is cut out of it before the direction is checked:
+      // what must be there is the dropped count, and what must not is the count
+      // of rows shown.
+      const coverage = total.slice(total.indexOf('تعذّرت قراءة'));
+      assert.ok(coverage.includes(digits.dropped), `the coverage sentence carries the dropped count: ${total}`);
+      assert.ok(!coverage.includes(digits.shown),
+        `and never the count of rows shown, which would be the other direction: ${total}`);
     });
   } finally {
     await browser.close();

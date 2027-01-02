@@ -552,11 +552,9 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual((await results()).map(item => item.id), ['show-peer-id'],
       'the plain label still finds itself after the marks were added to the strip list');
 
-    // NFKC composes a decomposed alef plus hamza into a single letter, so the
-    // hamza letters stay distinct from the bare letter they are built from: a
-    // search for the bare alef must not find the hamza one, and the composed and
-    // decomposed spellings of the same letter must match each other.
+    // Compose before stripping residual marks so distinct letters stay distinct.
     for (const [base, composed, name] of [
+      ['ا', 'آ', 'alef with maddah'],
       ['ا', 'أ', 'alef with hamza above'],
       ['ا', 'إ', 'alef with hamza below'],
       ['و', 'ؤ', 'waw with hamza'],
@@ -568,7 +566,7 @@ const puppeteer = require('puppeteer-core');
         'a decomposed ' + name + ' matches its composed spelling');
       assert.notEqual(await page.evaluate(c => settingsSearchText(c), composed),
         await page.evaluate(c => settingsSearchText(c), base),
-        name + ' is not the bare letter: the hamza rule is unchanged');
+        name + ' stays distinct from the bare letter');
     }
     await search('إظهار محرك المحادثة في الملف الشخصي');
     assert.deepEqual(await results(), [], 'different Arabic letters are not equivalent');
